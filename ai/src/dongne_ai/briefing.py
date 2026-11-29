@@ -286,16 +286,24 @@ def llm_briefing(llm: LLM, before: dict | None, after: dict, outcomes: list[dict
     prompt = json.dumps({"items": [{"topic": it["topic"], "text": it["text"],
                                     "facts": [x["shown"] + x["unit"] for x in it["facts"]]}
                                    for it in base["items"]]}, ensure_ascii=False)
+    # 공급사 예외에는 민감한 정보가 포함될 수 있어 원문을 노출하지 않는다.
     try:
-        texts = json.loads(_json_part(llm.complete(SYSTEM, prompt)))["texts"]
+        raw = llm.complete(SYSTEM, prompt)
+    except Exception:
+        return base | {"llm_rejected": "LLM 호출 실패"}
+    if not isinstance(raw, str):
+        return base | {"llm_rejected": "응답이 문자열이 아님"}
+    try:
+        texts = json.loads(_json_part(raw))["texts"]
     except (ValueError, KeyError, TypeError):
         return base | {"llm_rejected": "JSON 형식이 아님"}
     if not isinstance(texts, list) or len(texts) != len(base["items"]):
         return base | {"llm_rejected": "항목 수가 다름"}
-    out = base | {"source": "llm", "items": [it | {"text": str(t)} for it, t in zip(base["items"], texts)]}
-    problems = verify(out, before, after, outcomes)
-    if problems:
-        return base | {"llm_rejected": problems[0]}
+    if any(not isinstance(t, str) or not t.strip() for t in texts):
+        return base | {"llm_rejected": "항목이 비어 있거나 문자열이 아님"}
+    out = base | {"source": "llm", "items": [it | {"text": t} for it, t in zip(base["items"], texts)]}
+    if verify(out, before, after, outcomes):
+        return base | {"llm_rejected": "LLM 응답 검증 실패"}
     return out
 
 

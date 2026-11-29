@@ -77,8 +77,7 @@ def test_llm_rewrite_is_checked():
     assert good["source"] == "llm" and good["items"][0]["text"].startswith("시장님, ")
     assert verify(good, B, A, O) == []
     lie = llm_briefing(_LyingLLM(), B, A, O)
-    assert lie["source"] == "template" and "3" in lie["llm_rejected"]
-    assert lie["items"] == template_briefing(B, A, O)["items"]
+    assert lie == template_briefing(B, A, O) | {"llm_rejected": "LLM 응답 검증 실패"}
     broken = llm_briefing(_BrokenLLM(), B, A, O)
     assert broken["source"] == "template" and broken["llm_rejected"]
 
@@ -86,3 +85,49 @@ def test_llm_rewrite_is_checked():
 def test_llm_only_with_key(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     assert llm_from_env() is None
+
+
+def test_llm_provider_failure_returns_template():
+    class FailingLLM:
+        calls = 0
+
+        def complete(self, system, prompt):
+            self.calls += 1
+            raise TimeoutError("private provider detail")
+
+    model = FailingLLM()
+    result = llm_briefing(model, B, A, O)
+    assert model.calls == 1
+    assert result == template_briefing(B, A, O) | {"llm_rejected": "LLM 호출 실패"}
+    assert "private provider detail" not in json.dumps(result, ensure_ascii=False)
+    assert verify(result, B, A, O) == []
+
+
+def test_llm_rejects_non_text_and_blank_items():
+    class BadOutputLLM:
+        def __init__(self, invalid):
+            self.invalid = invalid
+
+        def complete(self, system, prompt):
+            items = json.loads(prompt)["items"]
+            texts = [it["text"] for it in items]
+            texts[0] = self.invalid
+            return json.dumps({"texts": texts}, ensure_ascii=False)
+
+    expected = template_briefing(B, A, O) | {
+        "llm_rejected": "항목이 비어 있거나 문자열이 아님"
+    }
+    for invalid in (None, 123, {}, "", "   "):
+        result = llm_briefing(BadOutputLLM(invalid), B, A, O)
+        assert result == expected
+        assert verify(result, B, A, O) == []
+
+
+def test_llm_rejects_non_string_raw_response():
+    class NonStringLLM:
+        def complete(self, system, prompt):
+            return {"texts": []}
+
+    result = llm_briefing(NonStringLLM(), B, A, O)
+    assert result == template_briefing(B, A, O) | {"llm_rejected": "응답이 문자열이 아님"}
+    assert verify(result, B, A, O) == []
