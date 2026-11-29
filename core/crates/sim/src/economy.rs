@@ -3,6 +3,8 @@
 //! - 토지가치(원/㎡) = 기준값 × (1 + 접근성 가중 × 접근성) × (1 + 녹지 가중 × 공원·녹지 비율)
 //!   접근성 = 1 / (1 + 가장 가까운 간선(tertiary 이상) 도로 선분까지 거리 / 300 m)
 //!   기준값은 개별공시지가(ADR 0008, VWorld 제공)를 받으면 셀 평균으로 바꾼다. 그 전에는 가정값.
+//! - 세금 자본화: 토지가치 × (r + 기준 세율) ÷ (r + 세율). 땅값 = 연 수익 ÷ (할인율 + 세율)이라는
+//!   자본화 관계(Oates 1969, JPE 77(6) — 실효 세율과 주택 가치의 음의 관계)를 따름. r(할인율)은 가정
 //! - 재산세(계절) = Σ 셀 토지가치 × 셀 면적 × 세율 ÷ 4
 //! - 예산(계절) = 재산세 − 도로 유지비(차선 km당) − 정책 비용, 적자는 부채로 쌓임
 //! - 승용차 분담률 = 최소 + (최대 − 최소) ÷ (1 + 거주 밀도 ÷ 반감 밀도) — 밀도가 높을수록 낮아짐
@@ -23,6 +25,10 @@ pub struct EconomyParams {
     pub green_weight: f64,
     /// 토지 재산세 실효 세율 (연, 가정)
     pub property_tax_rate: f64,
+    /// 토지가치 기준값이 전제하는 세율 (이 세율에서 자본화 보정 = 1)
+    pub reference_tax_rate: f64,
+    /// 자본화 할인율 (연, 가정)
+    pub capitalization_discount: f64,
     /// 차선 1 km 계절 유지비 (원, 가정)
     pub road_upkeep_per_lane_km: f64,
     /// 승용차 분담률 범위와 반감 밀도 (명/㎢, 가정)
@@ -39,6 +45,8 @@ impl Default for EconomyParams {
             access_distance_m: 300.0,
             green_weight: 0.2,
             property_tax_rate: 0.002,
+            reference_tax_rate: 0.002,
+            capitalization_discount: 0.05,
             road_upkeep_per_lane_km: 5_000_000.0,
             car_share_max: 0.7,
             car_share_min: 0.2,
@@ -75,6 +83,8 @@ pub fn land_values(world: &World, p: &EconomyParams) -> Vec<f64> {
         };
         norm(a.0 + vx * t - x, a.1 + vy * t - y)
     };
+    let capitalization = (p.capitalization_discount + p.reference_tax_rate)
+        / (p.capitalization_discount + p.property_tax_rate);
     let mut out = Vec::with_capacity((z.rows * z.cols) as usize);
     for r in 0..z.rows {
         for c in 0..z.cols {
@@ -96,7 +106,8 @@ pub fn land_values(world: &World, p: &EconomyParams) -> Vec<f64> {
             out.push(
                 p.base_land_value
                     * (1.0 + p.access_weight * access)
-                    * (1.0 + p.green_weight * green),
+                    * (1.0 + p.green_weight * green)
+                    * capitalization,
             );
         }
     }

@@ -11,6 +11,7 @@
 | `add_road` | `from`, `to`: `{"node": 번호}` 또는 `{"point": {"x", "y"}}` · `highway` · `lanes`(선택, 양방향 합계) · `oneway`(선택, 기본 false) | 두 끝을 잇는 직선 도로. 좌표 끝은 5 m 안의 기존 노드에 붙고, 없으면 새 노드 |
 | `remove_road` | `edge` | 도로 엣지를 없앰. 그 위의 차량은 끝까지 빠져나감 |
 | `set_zone` | `area`: `{"cells": [[행, 열], …]}` 또는 `{"polygon": [{"x", "y"}, …]}` · `zone`: `residential`·`commercial`·`office`·`park` 또는 `null`(지우기) | 셀 단위 구역 지정. 격자는 terrain과 같음(행 0 = 북쪽). 폴리곤은 셀 중심이 안에 드는 셀 |
+| `set_tax_rate` | `property_tax_rate`(연 실효 세율, 0~0.05) | 재산세율. 다음 계절 세수와 토지가치(세금 자본화)에 반영 |
 | `plant_trees` | `area` · `canopy`(선택, 셀 수관 비율 증가 0~1, 기본 0.3) | 가로수. 범위 안 **차량 도로가 지나는 셀**의 수관을 올림(폭염 냉각) |
 | `pocket_park` | `area` | 포켓 공원. 범위 안 **차량 도로·하천이 없는 셀**을 공원 구역으로 바꾸고 불투수를 8%로 낮춤(폭염 냉각, 유출 감소) |
 | `permeable_paving` | `area` · `share`(선택, 바꿀 포장 비율 0~1, 기본 0.5) | 투수성 포장. 범위 안 **차량 도로가 지나는 셀** 포장의 `share`를 투수성 포장으로(유출계수 0.94 → 0.5) |

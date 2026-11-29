@@ -36,6 +36,8 @@ pub struct CommuteReport {
 pub const TICK_MS: u64 = 100;
 /// 도로 추가 명령의 좌표 끝을 기존 노드에 붙이는 반경 (m, 가정).
 pub const ROAD_SNAP_RADIUS_M: f64 = 5.0;
+/// 재산세 실효 세율 상한 (연, 가정 — 지방세법 제111조 토지 재산세율 0.2~0.5%보다 넉넉히 둔 입력 검사용).
+pub const MAX_PROPERTY_TAX_RATE: f64 = 0.05;
 /// 새 도로의 최소 길이 (m, 가정).
 pub const MIN_ROAD_LENGTH_M: f64 = 1.0;
 
@@ -59,6 +61,8 @@ pub struct Simulation {
     pub policy_cost_pending: f64,
     /// 기후 정책 계수 (#41)
     pub policy: policy::PolicyParams,
+    /// 경제 계수 (#37). 세율은 `set_tax_rate` 명령으로 바뀐다
+    pub economy: economy::EconomyParams,
 }
 
 impl Simulation {
@@ -76,6 +80,7 @@ impl Simulation {
             start_year: season::DEFAULT_START_YEAR,
             policy_cost_pending: 0.0,
             policy: policy::PolicyParams::default(),
+            economy: economy::EconomyParams::default(),
         }
     }
 
@@ -178,8 +183,19 @@ impl Simulation {
                     policy::plant_trees(&mut self.world, area, *canopy, &self.policy)?;
                 Ok(self.policy_applied(cells, cost))
             }
+            Command::SetTaxRate { property_tax_rate } => {
+                let r = *property_tax_rate;
+                if !(r.is_finite() && (0.0..=MAX_PROPERTY_TAX_RATE).contains(&r)) {
+                    return Err(format!(
+                        "재산세율은 0 이상 {MAX_PROPERTY_TAX_RATE} 이하여야 함 ({r})"
+                    ));
+                }
+                self.economy.property_tax_rate = r;
+                Ok(self.policy_applied(0, 0.0))
+            }
             Command::PocketPark { area } => {
-                let (cells, cost) = policy::pocket_park(&mut self.world, area, &self.policy)?;
+                let (cells, cost) =
+                    policy::pocket_park(&mut self.world, area, &self.policy, &self.economy)?;
                 Ok(self.policy_applied(cells, cost))
             }
             Command::PermeablePaving { area, share } => {

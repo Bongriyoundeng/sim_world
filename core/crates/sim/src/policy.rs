@@ -110,6 +110,7 @@ pub fn pocket_park(
     world: &mut World,
     area: &ZoneArea,
     p: &PolicyParams,
+    economy: &EconomyParams,
 ) -> Result<(u32, f64), String> {
     let road = vehicle_road_cells(world);
     let water: Vec<bool> = match &world.landcover {
@@ -124,7 +125,7 @@ pub fn pocket_park(
         |i| !road[i] && !water[i],
         "차량 도로·하천이 없는",
     )?;
-    let lv = land_values(world, &EconomyParams::default());
+    let lv = land_values(world, economy);
     let cell_area = world.zones.resolution_m * world.zones.resolution_m;
     let cols = world.zones.cols;
     let cost: f64 = cells
