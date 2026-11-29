@@ -34,6 +34,11 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--name", required=True)
     b.add_argument("--out", type=Path, required=True)
     b.add_argument("--no-terrain", action="store_true", help="지형(terrain.png) 단계 건너뛰기")
+    b.add_argument("--height", type=float, default=None, help="세로 길이(m). 없으면 --size와 같은 정사각형")
+    b.add_argument("--pbf", type=Path, default=None,
+                   help="Overpass 대신 읽을 OSM PBF 추출본 (예: Geofabrik south-korea-latest.osm.pbf)")
+    b.add_argument("--focus", nargs=3, metavar=("LAT", "LON", "NAME"), default=None,
+                   help="클라이언트가 처음 비추는 곳 (manifest focus)")
     _area_args(b)
 
     c = sub.add_parser("check", help="평택역·통복천이 범위 안에 있는지 확인")
@@ -90,11 +95,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "build":
         shown = ["uv", "run", "python", "-m", "dongne_gis", "build", "--name", args.name,
-                 "--lat", str(args.lat), "--lon", str(args.lon), "--size", f"{args.size:g}",
-                 "--out", args.out.as_posix()]
+                 "--lat", str(args.lat), "--lon", str(args.lon), "--size", f"{args.size:g}"]
+        if args.height is not None:
+            shown += ["--height", f"{args.height:g}"]
+        if args.pbf is not None:
+            shown += ["--pbf", f"../data-raw/geofabrik/{args.pbf.name}"]
+        focus = None
+        if args.focus is not None:
+            focus = (float(args.focus[0]), float(args.focus[1]), args.focus[2])
+            shown += ["--focus", *args.focus]
+        shown += ["--out", args.out.as_posix()]
         s = build_package(args.name, args.lat, args.lon, args.size, args.out,
                           shlex.join(shown), args.cache_dir, args.refresh,
-                          terrain=not args.no_terrain)
+                          terrain=not args.no_terrain, height_m=args.height, pbf=args.pbf,
+                          focus=focus)
         print(f"도로 {s['road_features']}개 (way {s['road_ways']}개), 건물 {s['buildings']}개, "
               f"building:levels {s['buildings_with_levels']}개 ({s['levels_ratio']:.1%}), "
               f"고도 {s['min_elevation_m']}~{s['max_elevation_m']} m → {args.out}")

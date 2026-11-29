@@ -26,6 +26,13 @@ pub const VISIT_EARLIEST_MS: u64 = 8 * HOUR_MS;
 pub const VISIT_LATEST_MS: u64 = 21 * HOUR_MS;
 pub const VISIT_DWELL_MS: u64 = HOUR_MS;
 
+/// 표본 없이 돌릴 하루 통행 수 상한 (추정). 평택역 1.5 km 맵(통행 4만)은 그대로 돌린다 (ADR 0009)
+pub const FULL_DEMAND_MAX_TRIPS: f64 = 60_000.0;
+/// 표본을 쓸 때 하루 차량 통행 목표. 평택시 전체에서 하루 진행이 약 100 s(release)인 수준 (ADR 0009)
+pub const SAMPLED_TARGET_TRIPS: f64 = 10_000.0;
+/// 거주자 1명당 하루 차량 통행 (평택시 맵 측정: 표본 1%에서 통행 10,502 ÷ 거주자 1,369,178 × 100 ≈ 0.77)
+pub const TRIPS_PER_RESIDENT: f64 = 0.8;
+
 /// 용도별 합계.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UseTotals {
@@ -99,6 +106,26 @@ struct Site {
 }
 
 impl Simulation {
+    /// 맵 크기에 맞는 표본 비율을 정해 교통에 적용하고 돌려준다.
+    /// 추정 하루 통행(거주자 × `TRIPS_PER_RESIDENT`)이 `FULL_DEMAND_MAX_TRIPS` 이하면 1(표본 없음),
+    /// 넘으면 하루 차량 통행이 `SAMPLED_TARGET_TRIPS` 정도가 되게 줄인다.
+    pub fn auto_demand_sample(&mut self, lp: &LandUseParams) -> f64 {
+        let residents: f64 = self
+            .world
+            .buildings
+            .iter()
+            .map(|b| activity(b, lp).residents)
+            .sum();
+        let est = residents * TRIPS_PER_RESIDENT;
+        let s = if est <= FULL_DEMAND_MAX_TRIPS {
+            1.0
+        } else {
+            SAMPLED_TARGET_TRIPS / est
+        };
+        self.traffic.set_sample(s);
+        self.traffic.sample()
+    }
+
     /// 건물 용도·연면적으로 `day_start_ms` 하루의 차량 통행(출퇴근·방문)을 예약한다.
     pub fn add_building_demand_at(
         &mut self,
@@ -114,7 +141,24 @@ impl Simulation {
             return rep;
         };
 
-        // 건물 → 활동량, 가까운 도로 노드
+        // 표본 비율 (ADR 0009): 시 전체 맵에서는 차량 한 대가 여러 사람을 대신한다. 1이면 예전과 같다
+        let share = self.traffic.sample();
+        // 건물 → 활동량, 가까운 도로 노드. 노드를 100 m 칸에 담아 건물 둘레 칸만 본다
+        // (시 전체: 건물 4.7만 × 노드 4.4만을 다 비교하지 않게). 고르는 규칙(거리, 같으면 번호)은 그대로
+        const NODE_BUCKET_M: f64 = 100.0;
+        let mut node_grid: std::collections::HashMap<(i64, i64), Vec<u32>> =
+            std::collections::HashMap::new();
+        for &id in reach {
+            let n = &g.nodes[id as usize];
+            node_grid
+                .entry((
+                    (n.x / NODE_BUCKET_M).floor() as i64,
+                    (n.y / NODE_BUCKET_M).floor() as i64,
+                ))
+                .or_default()
+                .push(id);
+        }
+        let reach_r = (dp.max_access_m / NODE_BUCKET_M).ceil() as i64;
         let mut sites: Vec<Site> = Vec::new();
         for b in &self.world.buildings {
             let act = activity(b, lp);
@@ -130,8 +174,14 @@ impl Simulation {
                 continue;
             }
             let (x, y) = act.centroid;
-            let node = reach
-                .iter()
+            let (bx, by) = (
+                (x / NODE_BUCKET_M).floor() as i64,
+                (y / NODE_BUCKET_M).floor() as i64,
+            );
+            let node = (bx - reach_r..=bx + reach_r)
+                .flat_map(|gx| (by - reach_r..=by + reach_r).map(move |gy| (gx, gy)))
+                .filter_map(|k| node_grid.get(&k))
+                .flatten()
                 .map(|&id| {
                     let n = &g.nodes[id as usize];
                     (norm(n.x - x, n.y - y), id)
@@ -192,12 +242,14 @@ impl Simulation {
         let homes: Vec<u64> = sites
             .iter()
             .zip(&car_share)
-            .map(|(s, cs)| stochastic_round(s.act.residents * lp.employed_share * cs, &mut rng))
+            .map(|(s, cs)| {
+                stochastic_round(s.act.residents * lp.employed_share * cs * share, &mut rng)
+            })
             .collect();
         let mut jobs: Vec<u64> = sites
             .iter()
             .zip(&car_share)
-            .map(|(s, cs)| stochastic_round(s.act.workers * cs, &mut rng))
+            .map(|(s, cs)| stochastic_round(s.act.workers * cs * share, &mut rng))
             .collect();
         let mut jobs_left: u64 = jobs.iter().sum();
 
@@ -234,24 +286,22 @@ impl Simulation {
             .map(|s| (s.act.residents * 10.0).round() as u64)
             .collect();
         let res_total: u64 = res_weight.iter().sum();
+        // 누적 가중치: r이 속한 첫 집 = 누적합이 r보다 큰 첫 자리 (앞에서부터 빼 나가는 것과 같은 결과)
+        let res_cum: Vec<u64> = res_weight
+            .iter()
+            .scan(0u64, |acc, &w| {
+                *acc += w;
+                Some(*acc)
+            })
+            .collect();
         for (d, s) in sites.iter().enumerate() {
-            let n = stochastic_round(s.act.visit_trips, &mut rng);
+            let n = stochastic_round(s.act.visit_trips * share, &mut rng);
             for _ in 0..n {
                 if res_total == 0 {
                     break;
                 }
-                let mut r = rng.below(res_total);
-                let o = res_weight
-                    .iter()
-                    .position(|&w| {
-                        if r < w {
-                            true
-                        } else {
-                            r -= w;
-                            false
-                        }
-                    })
-                    .expect("가중치 안");
+                let r = rng.below(res_total);
+                let o = res_cum.partition_point(|&c| c <= r);
                 let arrive = sample(
                     &mut rng,
                     VISIT_MEAN_MS,
@@ -271,11 +321,17 @@ impl Simulation {
                 rep.same_node += 1;
                 continue;
             }
-            if self
-                .traffic
-                .add_trip(so.node, sd.node, day_start_ms + t)
-                .is_some()
-            {
+            // 표본을 쓰는 큰 맵은 경로를 출발할 때 찾는다 (건물 노드는 모두 가장 큰 강연결 요소 안)
+            let added = if share < 1.0 {
+                self.traffic
+                    .add_trip_deferred(so.node, sd.node, day_start_ms + t);
+                true
+            } else {
+                self.traffic
+                    .add_trip(so.node, sd.node, day_start_ms + t)
+                    .is_some()
+            };
+            if added {
                 rep.trips += 1;
                 rep.by_use
                     .entry(so.act.use_.expect("분류됨"))

@@ -91,14 +91,58 @@ pub fn land_values(world: &World, p: &EconomyParams) -> Vec<f64> {
     };
     let capitalization = (p.capitalization_discount + p.reference_tax_rate)
         / (p.capitalization_discount + p.property_tax_rate);
+    // 시 전체 맵(셀 100만, 간선 선분 수만)에서는 셀마다 모든 선분을 보면 수 분이 걸려서,
+    // 선분을 BUCKET_M 칸에 나눠 담고 셀 둘레 칸부터 넓혀 가며 찾는다. 결과(최솟값)는 전부 보는 것과 같다.
+    const BUCKET_M: f64 = 300.0;
+    let (x0, y0) = (-z.width_m / 2.0, -z.height_m / 2.0);
+    let nbx = ((z.width_m / BUCKET_M).ceil() as i64).max(1);
+    let nby = ((z.height_m / BUCKET_M).ceil() as i64).max(1);
+    let bucket_of = |x: f64, y: f64| {
+        (
+            (((x - x0) / BUCKET_M).floor() as i64).clamp(0, nbx - 1),
+            (((y - y0) / BUCKET_M).floor() as i64).clamp(0, nby - 1),
+        )
+    };
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); (nbx * nby) as usize];
+    for (i, &(a, b)) in segs.iter().enumerate() {
+        let (ax, ay) = bucket_of(a.0.min(b.0), a.1.min(b.1));
+        let (bx, by) = bucket_of(a.0.max(b.0), a.1.max(b.1));
+        for gx in ax..=bx {
+            for gy in ay..=by {
+                buckets[(gy * nbx + gx) as usize].push(i);
+            }
+        }
+    }
+    let nearest = |x: f64, y: f64| -> f64 {
+        if segs.is_empty() {
+            return f64::INFINITY;
+        }
+        let (cx, cy) = bucket_of(x, y);
+        let mut best = f64::INFINITY;
+        for k in 0..nbx.max(nby) {
+            for gx in (cx - k)..=(cx + k) {
+                for gy in (cy - k)..=(cy + k) {
+                    let ring = (gx - cx).abs() == k || (gy - cy).abs() == k;
+                    if !ring || gx < 0 || gy < 0 || gx >= nbx || gy >= nby {
+                        continue;
+                    }
+                    for &i in &buckets[(gy * nbx + gx) as usize] {
+                        best = best.min(seg_dist(segs[i], x, y));
+                    }
+                }
+            }
+            // 아직 안 본 칸의 선분은 이 점에서 적어도 k × BUCKET_M 떨어져 있다 (점은 가운데 칸 안)
+            if best <= k as f64 * BUCKET_M {
+                break;
+            }
+        }
+        best
+    };
     let mut out = Vec::with_capacity((z.rows * z.cols) as usize);
     for r in 0..z.rows {
         for c in 0..z.cols {
             let (x, y) = z.cell_center(r, c);
-            let d = segs
-                .iter()
-                .map(|&s| seg_dist(s, x, y))
-                .fold(f64::INFINITY, f64::min);
+            let d = nearest(x, y);
             let access = if d.is_finite() {
                 1.0 / (1.0 + d / p.access_distance_m)
             } else {

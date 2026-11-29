@@ -24,6 +24,11 @@ const TREE_SETBACK_M := 2.0        # 차도 가장자리에서 가로수까지 (
 const LAMP_SETBACK_M := 0.7        # 차도 가장자리에서 등주까지
 const END_CLEAR_M := 12.0          # 도로 끝(교차로) 근처는 비움
 const GRID_M := 30.0
+## 시 전체 맵(가로수·가로등 수십만 개)을 위해 TILE_M 사방 타일마다 멀티메시를 따로 두고,
+## 카메라에서 VISIBLE_M보다 먼 타일은 그리지 않는다 (ADR 0009: 한 덩어리일 때 16 FPS → 타일로 나눠 해결).
+## 1.5 km 평택역 맵에서는 카메라 거리가 이보다 짧아 예전과 같게 보인다.
+const TILE_M := 1000.0
+const VISIBLE_M := 3000.0
 
 ## 수종: 비율은 서울 가로수 2004 통계(은행 42%, 버즘 37%, 느티 7%, 벚 4%)를 다시 나눈 값
 ## shape: 수관 반지름(가로), 높이(세로), 지하고 / 계절 색 (sRGB)
@@ -43,11 +48,8 @@ var lamps: Array = []        # [밑동 Vector3, 도로 쪽 방향 Vector3, 등�
 var season := "summer"
 var night := 0.0
 
-var trunk_mm: MultiMeshInstance3D
-var canopy_mm: MultiMeshInstance3D
-var pole_mm: MultiMeshInstance3D
-var head_mm: MultiMeshInstance3D
-var glow_mm: MultiMeshInstance3D
+## 타일 Vector2i → {"center": Vector3, "trees": [번호], "lamps": [번호], "trunk"·"canopy"·"pole"·"head"·"glow": MultiMeshInstance3D}
+var tiles := {}
 var head_mat: StandardMaterial3D
 var glow_mat: StandardMaterial3D
 
@@ -191,10 +193,13 @@ static func _hash(p: Vector2) -> float:
 # ── 그리기 ──────────────────────────────────────────
 
 func _make_meshes() -> void:
-	for n in [trunk_mm, canopy_mm, pole_mm, head_mm, glow_mm]:
-		if n:
-			remove_child(n)
-			n.queue_free()
+	for t in tiles.values():
+		for k in ["trunk", "canopy", "pole", "head", "glow"]:
+			var n: Node = t.get(k)
+			if n:
+				remove_child(n)
+				n.queue_free()
+	tiles.clear()
 
 	var bark := _mat(Color(0.33, 0.27, 0.22))
 	var trunk := CylinderMesh.new()
@@ -203,7 +208,6 @@ func _make_meshes() -> void:
 	trunk.height = 1.0
 	trunk.radial_segments = 6
 	trunk.rings = 1
-	trunk_mm = _mm("TreeTrunks", trunk, bark, trees.size(), false)
 
 	var leaf := StandardMaterial3D.new()
 	leaf.vertex_color_use_as_albedo = true
@@ -214,7 +218,6 @@ func _make_meshes() -> void:
 	canopy.height = 1.0
 	canopy.radial_segments = 8
 	canopy.rings = 5
-	canopy_mm = _mm("TreeCanopies", canopy, leaf, trees.size(), true)
 
 	var metal := _mat(Color(0.42, 0.44, 0.46))
 	metal.metallic = 0.4
@@ -225,7 +228,6 @@ func _make_meshes() -> void:
 	pole.height = 1.0
 	pole.radial_segments = 6
 	pole.rings = 1
-	pole_mm = _mm("LampPoles", pole, metal, lamps.size(), false)
 
 	# 등기구: 팔(암) 끝의 납작한 상자, 밤에 빛남
 	head_mat = _mat(Color(0.30, 0.31, 0.33))
@@ -233,7 +235,6 @@ func _make_meshes() -> void:
 	head_mat.emission = Color(1.0, 0.82, 0.55)
 	var head := BoxMesh.new()
 	head.size = Vector3(1.0, 0.15, 0.45)
-	head_mm = _mm("LampHeads", head, head_mat, lamps.size(), false)
 
 	# 노면 불빛 웅덩이: 밤에만 더해지는 원판
 	glow_mat = StandardMaterial3D.new()
@@ -244,30 +245,53 @@ func _make_meshes() -> void:
 	glow_mat.no_depth_test = false
 	var glow := PlaneMesh.new()
 	glow.size = Vector2(1, 1)
-	glow_mm = _mm("LampGlow", glow, glow_mat, lamps.size(), false)
-	glow_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	for i in trees.size():
-		var p: Vector3 = trees[i][0]
-		var sp: Dictionary = SPECIES[trees[i][1]]
-		var k: float = trees[i][2]
-		var th: float = sp["trunk"] * k
-		trunk_mm.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(1, th + sp["h"] * k * 0.4, 1)), p + Vector3(0, (th + sp["h"] * k * 0.4) / 2, 0)))
+		_tile_of(trees[i][0])["trees"].append(i)
 	for i in lamps.size():
-		var p: Vector3 = lamps[i][0]
-		var inward: Vector3 = lamps[i][1]
-		var hgt: float = lamps[i][2]
-		pole_mm.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(1, hgt, 1)), p + Vector3(0, hgt / 2, 0)))
-		var arm := 1.8
-		var hp := p + inward * arm + Vector3(0, hgt, 0)
-		var basis := Basis.looking_at(inward, Vector3.UP)
-		head_mm.multimesh.set_instance_transform(i, Transform3D(basis.scaled(Vector3(1, 1, 1)), hp))
-		# 불빛 웅덩이: 등주 높이에 비례하는 지름, 노면 위 0.7 m (도로 띠 0.6 m 위)
-		var r := hgt * 1.6
-		glow_mm.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(r, 1, r)), p + inward * (arm + 1.0) + Vector3(0, 0.75, 0)))
+		_tile_of(lamps[i][0])["lamps"].append(i)
+
+	for t in tiles.values():
+		var c: Vector3 = t["center"]
+		var tr: Array = t["trees"]
+		var lm: Array = t["lamps"]
+		if not tr.is_empty():
+			t["trunk"] = _mm("TreeTrunks", trunk, bark, tr.size(), false, c)
+			t["canopy"] = _mm("TreeCanopies", canopy, leaf, tr.size(), true, c)
+			for j in tr.size():
+				var p: Vector3 = trees[tr[j]][0]
+				var sp: Dictionary = SPECIES[trees[tr[j]][1]]
+				var k: float = trees[tr[j]][2]
+				var th: float = sp["trunk"] * k + sp["h"] * k * 0.4
+				t["trunk"].multimesh.set_instance_transform(j, Transform3D(Basis().scaled(Vector3(1, th, 1)), p - c + Vector3(0, th / 2, 0)))
+		if not lm.is_empty():
+			t["pole"] = _mm("LampPoles", pole, metal, lm.size(), false, c)
+			t["head"] = _mm("LampHeads", head, head_mat, lm.size(), false, c)
+			t["glow"] = _mm("LampGlow", glow, glow_mat, lm.size(), false, c)
+			t["glow"].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for j in lm.size():
+				var p: Vector3 = lamps[lm[j]][0] - c
+				var inward: Vector3 = lamps[lm[j]][1]
+				var hgt: float = lamps[lm[j]][2]
+				t["pole"].multimesh.set_instance_transform(j, Transform3D(Basis().scaled(Vector3(1, hgt, 1)), p + Vector3(0, hgt / 2, 0)))
+				var arm := 1.8
+				var hp := p + inward * arm + Vector3(0, hgt, 0)
+				var basis := Basis.looking_at(inward, Vector3.UP)
+				t["head"].multimesh.set_instance_transform(j, Transform3D(basis, hp))
+				# 불빛 웅덩이: 등주 높이에 비례하는 지름, 노면 위 0.7 m (도로 띠 0.6 m 위)
+				var r := hgt * 1.6
+				t["glow"].multimesh.set_instance_transform(j, Transform3D(Basis().scaled(Vector3(r, 1, r)), p + inward * (arm + 1.0) + Vector3(0, 0.75, 0)))
 
 
-func _mm(node_name: String, mesh: Mesh, mat: Material, count: int, colors: bool) -> MultiMeshInstance3D:
+## 점이 속한 타일 (없으면 만든다). 타일 중심은 지면 높이 0의 타일 가운데.
+func _tile_of(p: Vector3) -> Dictionary:
+	var key := Vector2i(floori(p.x / TILE_M), floori(p.z / TILE_M))
+	if not tiles.has(key):
+		tiles[key] = {"center": Vector3((key.x + 0.5) * TILE_M, 0, (key.y + 0.5) * TILE_M), "trees": [], "lamps": []}
+	return tiles[key]
+
+
+func _mm(node_name: String, mesh: Mesh, mat: Material, count: int, colors: bool, at: Vector3) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = colors
@@ -277,6 +301,9 @@ func _mm(node_name: String, mesh: Mesh, mat: Material, count: int, colors: bool)
 	mi.name = node_name
 	mi.multimesh = mm
 	mi.material_override = mat
+	mi.position = at
+	mi.visibility_range_end = VISIBLE_M
+	mi.visibility_range_end_margin = TILE_M / 2
 	add_child(mi)
 	return mi
 
@@ -304,20 +331,23 @@ static func _radial_texture() -> GradientTexture2D:
 
 func set_season(s: String) -> void:
 	season = s
-	if canopy_mm == null:
-		return
 	var bare := season == "winter"
-	for i in trees.size():
-		var p: Vector3 = trees[i][0]
-		var sp: Dictionary = SPECIES[trees[i][1]]
-		var k: float = trees[i][2]
-		var r: float = sp["r"] * k * (0.55 if bare else 1.0)
-		var h: float = sp["h"] * k * (0.7 if bare else 1.0)
-		var base: float = sp["trunk"] * k
-		canopy_mm.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(r * 2, h, r * 2)), p + Vector3(0, base + h / 2, 0)))
-		var c: Color = sp.get(season, sp["summer"])
-		var v := 0.9 + 0.2 * _hash(Vector2(p.x, p.z))
-		canopy_mm.multimesh.set_instance_color(i, Color(c.r * v, c.g * v, c.b * v))
+	for t in tiles.values():
+		if not t.has("canopy"):
+			continue
+		var c3: Vector3 = t["center"]
+		var tr: Array = t["trees"]
+		for j in tr.size():
+			var p: Vector3 = trees[tr[j]][0]
+			var sp: Dictionary = SPECIES[trees[tr[j]][1]]
+			var k: float = trees[tr[j]][2]
+			var r: float = sp["r"] * k * (0.55 if bare else 1.0)
+			var h: float = sp["h"] * k * (0.7 if bare else 1.0)
+			var base: float = sp["trunk"] * k
+			t["canopy"].multimesh.set_instance_transform(j, Transform3D(Basis().scaled(Vector3(r * 2, h, r * 2)), p - c3 + Vector3(0, base + h / 2, 0)))
+			var c: Color = sp.get(season, sp["summer"])
+			var v := 0.9 + 0.2 * _hash(Vector2(p.x, p.z))
+			t["canopy"].multimesh.set_instance_color(j, Color(c.r * v, c.g * v, c.b * v))
 
 
 func set_night(n: float) -> void:
@@ -325,4 +355,6 @@ func set_night(n: float) -> void:
 	if head_mat:
 		head_mat.emission_energy_multiplier = 4.0 * night
 		glow_mat.albedo_color = Color(1.0, 0.78, 0.5, 0.55 * night)
-		glow_mm.visible = night > 0.01
+	for t in tiles.values():
+		if t.has("glow"):
+			t["glow"].visible = night > 0.01

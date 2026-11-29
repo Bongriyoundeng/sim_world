@@ -40,7 +40,10 @@ impl DongneWorld {
         let dir = std::path::PathBuf::from(path.to_string());
         match dongne_world::load_map(&dir) {
             Ok(world) => {
-                self.sim = Some(Simulation::new(world));
+                let mut sim = Simulation::new(world);
+                // 시 전체처럼 큰 맵은 차량 한 대가 여러 사람을 대신하는 표본으로 돌린다 (ADR 0009)
+                sim.auto_demand_sample(&dongne_world::land_use::LandUseParams::default());
+                self.sim = Some(sim);
                 self.error.clear();
                 true
             }
@@ -50,6 +53,12 @@ impl DongneWorld {
                 false
             }
         }
+    }
+
+    /// 표본 비율 (1 = 차량 한 대가 한 사람, 0.01 = 100명). ADR 0009
+    #[func]
+    fn demand_sample(&self) -> f64 {
+        self.sim().map_or(1.0, |s| s.traffic.sample())
     }
 
     #[func]

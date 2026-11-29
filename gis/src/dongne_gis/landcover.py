@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import shapely
 from shapely import STRtree
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
@@ -164,15 +165,34 @@ def coverage(geoms: list[BaseGeometry], width_m: float, height_m: float, resolut
     union = unary_union(geoms).intersection(area)
     parts = [g for g in getattr(union, "geoms", [union]) if not g.is_empty]
     tree = STRtree(parts)
-    for r in range(rows):
-        y1 = height_m / 2 - r * resolution_m
-        for c in range(cols):
-            x0 = -width_m / 2 + c * resolution_m
-            cell = box(x0, y1 - resolution_m, x0 + resolution_m, y1)
-            hits = tree.query(cell, predicate="intersects")
-            if len(hits):
-                a = sum(parts[i].intersection(cell).area for i in hits)
-                out[r, c] = min(1.0, a / cell.area)
+    parts_arr = np.asarray(parts, dtype=object)
+    # 시 단위 격자(100만 셀)를 위해 BLOCK×BLOCK 셀 묶음마다 도형을 먼저 잘라 작게 만든 뒤,
+    # 그 안의 셀 상자와 한꺼번에 교차 면적을 잰다. 결과는 셀마다 따로 잰 것과 같다.
+    block = 32
+    cell_area = resolution_m * resolution_m
+    for r0 in range(0, rows, block):
+        for c0 in range(0, cols, block):
+            r1, c1 = min(rows, r0 + block), min(cols, c0 + block)
+            bx0 = -width_m / 2 + c0 * resolution_m
+            by1 = height_m / 2 - r0 * resolution_m
+            blk = box(bx0, height_m / 2 - r1 * resolution_m, -width_m / 2 + c1 * resolution_m, by1)
+            hit = tree.query(blk, predicate="intersects")
+            if not len(hit):
+                continue
+            pieces = shapely.intersection(parts_arr[hit], blk)
+            pieces = pieces[~shapely.is_empty(pieces)]
+            rr, cc = np.meshgrid(np.arange(r0, r1), np.arange(c0, c1), indexing="ij")
+            x0 = -width_m / 2 + cc.ravel() * resolution_m
+            y1 = height_m / 2 - rr.ravel() * resolution_m
+            cells = shapely.box(x0, y1 - resolution_m, x0 + resolution_m, y1)
+            ptree = STRtree(pieces)
+            ci, pi = ptree.query(cells, predicate="intersects")
+            if not len(ci):
+                continue
+            areas = shapely.area(shapely.intersection(cells[ci], pieces[pi]))
+            acc = np.zeros(len(cells))
+            np.add.at(acc, ci, areas)
+            out[r0:r1, c0:c1] = np.minimum(1.0, acc / cell_area).reshape(r1 - r0, c1 - c0)
     return out
 
 

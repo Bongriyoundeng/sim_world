@@ -1,6 +1,6 @@
 """게임을 한 번에 실행한다: 코어 애드온 빌드 → (처음이면) Godot 리소스 가져오기 → 게임 창.
 
-    python tools/run_game.py                 # 평택역 맵으로 게임 창 열기
+    python tools/run_game.py                 # 평택시 전체 맵으로 게임 창 열기 (평택역 원도심에서 시작)
     python tools/run_game.py --selftest      # 화면 없이 셀프테스트만 (SELFTEST_OK가 나오면 정상)
     python tools/run_game.py --skip-build    # 애드온 빌드를 건너뜀 (이미 빌드했을 때)
     python tools/run_game.py -- --view street --time 21:30   # 뒤에 붙인 인자는 Godot에 그대로 넘김

@@ -14,7 +14,7 @@
 
 | 기능 | 어디 |
 | --- | --- |
-| OSM 도로·건물, Copernicus 지형, 토지 피복(불투수·녹지·수면)으로 동네 맵 패키지 만들기 | `gis/` → `maps/pyeongtaek-station` |
+| OSM 도로·건물, Copernicus 지형, 토지 피복(불투수·녹지·수면)으로 동네 맵 패키지 만들기 | `gis/` → `maps/pyeongtaek-city`(평택시 전체), `maps/pyeongtaek-station`(원도심 1.5 km) |
 | 도로 그래프(노드 908·차선 2,588), 이벤트 기반 차선 대기열 교통, 결정론적 시뮬레이션 | `core/` (Rust) |
 | 명령: 도로 추가·삭제, 구역 지정 → 경로 재계산 | `schema/commands`, `core/` |
 | 구역 → 출퇴근 수요 (08시·18시 피크) | `core/crates/sim/src/demand.rs` |

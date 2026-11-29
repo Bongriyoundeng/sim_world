@@ -146,6 +146,8 @@ pub fn is_major_road(highway: &str) -> bool {
 struct LaneState {
     arc: u32,
     capacity: u32,
+    /// 표본 비율을 곱하기 전 용량 (도로 그래프 값)
+    base_capacity: u32,
     blocked: bool,
     queue: VecDeque<u32>,
     /// 이 차선 맨 앞 차량이 교차로로 떠날 수 있는 가장 이른 시각 (포화 차두시간)
@@ -231,10 +233,25 @@ pub struct Traffic {
     now_ms: u64,
     jam_relief: u64,
     cancelled: u64,
+    /// 노드 좌표 (m) — 경로 찾기 A* 어림값용 (ADR 0009)
+    node_xy: Vec<(f64, f64)>,
+    /// 가장 빠른 자유 흐름 속도 (m/ms). 어림값 = 직선거리 ÷ 이 속도라 실제 비용을 넘지 않는다
+    max_speed_m_per_ms: f64,
+    /// 표본 비율 (0~1, 기본 1): 차량 한 대가 실제 1/sample대. 차선 용량(대기 공간)은 sample배,
+    /// 포화 차두시간은 1/sample배로 바꿔 혼잡을 실제 교통량 기준으로 유지한다 (MATSim의 flow·storage capacity factor와 같은 방식, ADR 0009)
+    sample: f64,
 }
 
 fn reverse(arc: u32) -> u32 {
     arc ^ 1
+}
+
+/// 표본 비율을 곱한 차선 용량 (반올림, 최소 1대). 비율 1이면 그대로.
+fn scaled_capacity(base: u32, sample: f64) -> u32 {
+    if sample >= 1.0 {
+        return base;
+    }
+    ((base as f64 * sample).round() as u32).max(1)
 }
 
 impl Traffic {
@@ -250,9 +267,44 @@ impl Traffic {
             now_ms: 0,
             jam_relief: 0,
             cancelled: 0,
+            node_xy: Vec::new(),
+            max_speed_m_per_ms: 0.0,
+            sample: 1.0,
         };
         t.sync(g);
         t
+    }
+
+    /// 표본 비율 (`sample` 필드 설명). 차선 용량을 다시 계산한다.
+    pub fn set_sample(&mut self, sample: f64) {
+        self.sample = sample.clamp(1e-3, 1.0);
+        for l in &mut self.lanes {
+            l.capacity = scaled_capacity(l.base_capacity, self.sample);
+        }
+    }
+
+    pub fn sample(&self) -> f64 {
+        self.sample
+    }
+
+    /// 포화 차두시간 (표본 비율 1이면 `SATURATION_HEADWAY_MS`).
+    fn headway_ms(&self) -> u64 {
+        if self.sample >= 1.0 {
+            SATURATION_HEADWAY_MS
+        } else {
+            (SATURATION_HEADWAY_MS as f64 / self.sample).round() as u64
+        }
+    }
+
+    /// 다른 길을 찾아보기까지 기다리는 시간. 표본 비율이 작으면 차두시간이 길어지므로(1%면 200 s)
+    /// 정상적인 차례 기다림을 정체로 보지 않게 차두시간의 30배까지 늘린다 (비율 1이면 `REROUTE_WAIT_MS`).
+    fn reroute_wait_ms(&self) -> u64 {
+        REROUTE_WAIT_MS.max(self.headway_ms() * 30)
+    }
+
+    /// 교착 해소까지 기다리는 시간 (같은 이유로 차두시간의 150배까지, 비율 1이면 `JAM_RELIEF_WAIT_MS`).
+    fn jam_relief_wait_ms(&self) -> u64 {
+        JAM_RELIEF_WAIT_MS.max(self.headway_ms() * 150)
     }
 
     /// 도로 그래프에 새로 생긴 노드·엣지·차선을 반영한다 (기존 것은 그대로).
@@ -260,10 +312,12 @@ impl Traffic {
     pub fn sync(&mut self, g: &RoadGraph) {
         self.nodes.resize(g.nodes.len(), NodeState::default());
         self.node_out.resize(g.nodes.len(), Vec::new());
+        self.node_xy = g.nodes.iter().map(|n| (n.x, n.y)).collect();
         let first_new_edge = self.arcs.len() / 2;
         self.arcs.resize(g.edges.len() * 2, None);
         for e in &g.edges[first_new_edge..] {
             let speed_ms = e.free_speed_kmh / 3.6 / 1000.0; // m per ms
+            self.max_speed_m_per_ms = self.max_speed_m_per_ms.max(speed_ms);
             let travel_ms = (e.length_m / speed_ms).ceil().max(1.0) as u64;
             for (forward, n) in [(true, e.lanes_forward), (false, e.lanes_backward)] {
                 if n == 0 {
@@ -305,7 +359,8 @@ impl Traffic {
             }
             self.lanes.push(LaneState {
                 arc,
-                capacity: l.capacity,
+                capacity: scaled_capacity(l.capacity, self.sample),
+                base_capacity: l.capacity,
                 blocked: false,
                 queue: VecDeque::new(),
                 free_at: 0,
@@ -537,7 +592,7 @@ impl Traffic {
             .iter()
             .map(|&l| self.lanes[l as usize].queue.len() as u64)
             .sum();
-        c += queued * SATURATION_HEADWAY_MS * cycle / (lanes * green);
+        c += queued * self.headway_ms() * cycle / (lanes * green);
         c
     }
 
@@ -556,15 +611,28 @@ impl Traffic {
         let mut dist = vec![u64::MAX; n];
         let mut prev = vec![u32::MAX; n];
         let mut heap = BinaryHeap::new();
+        // A*: 힙 순서 = 지금까지 비용 + (arc 끝 노드 → 목적지 직선거리 ÷ 최고 속도, 내림).
+        // arc 비용 ≥ 교차로 통과 + 길이 ÷ 그 도로 속도 ≥ 직선거리 ÷ 최고 속도라 어림값이 실제를 넘지 않고(일관),
+        // 그래서 처음 꺼낸 목적지 arc가 최단 경로다. 시 전체 맵에서 탐색 범위를 줄인다 (ADR 0009).
+        let goal = self.node_xy[dest as usize];
+        let h = |a: u32| -> u64 {
+            if self.max_speed_m_per_ms <= 0.0 {
+                return 0;
+            }
+            let p = self.node_xy[self.arc(a).head as usize];
+            let d = dongne_world::road_graph::norm(p.0 - goal.0, p.1 - goal.1);
+            (d / self.max_speed_m_per_ms).floor() as u64
+        };
         for b in self.allowed_next(from, came_from, ignore_blocks) {
             let c = self.arc_cost(b, congestion);
             if c < dist[b as usize] {
                 dist[b as usize] = c;
-                heap.push(Reverse((c, b)));
+                heap.push(Reverse((c + h(b), b)));
             }
         }
-        while let Some(Reverse((c, a))) = heap.pop() {
-            if c > dist[a as usize] {
+        while let Some(Reverse((f, a))) = heap.pop() {
+            let c = dist[a as usize];
+            if f > c + h(a) {
                 continue;
             }
             let head = self.arc(a).head;
@@ -578,36 +646,48 @@ impl Traffic {
                 path.reverse();
                 return Some(path);
             }
-            for b in self.allowed_next(head, Some(a), ignore_blocks) {
+            self.for_each_allowed(head, Some(a), ignore_blocks, |b| {
                 let nc = c + self.arc_cost(b, congestion);
                 if nc < dist[b as usize] {
                     dist[b as usize] = nc;
                     prev[b as usize] = a;
-                    heap.push(Reverse((nc, b)));
+                    heap.push(Reverse((nc + h(b), b)));
                 }
-            }
+            });
         }
         None
     }
 
     /// 노드에서 나갈 수 있는 열린 arc. 들어온 arc의 유턴은 막다른 곳에서만 허용.
     fn allowed_next(&self, node: u32, came_from: Option<u32>, ignore_blocks: bool) -> Vec<u32> {
-        let open: Vec<u32> = self.node_out[node as usize]
-            .iter()
-            .copied()
-            .filter(|&b| {
-                if ignore_blocks {
-                    self.arcs[b as usize].as_ref().is_some_and(|a| !a.removed)
-                } else {
-                    self.arc_open(b)
-                }
-            })
-            .collect();
-        match came_from {
-            Some(a) if open.iter().any(|&b| b != reverse(a)) => {
-                open.into_iter().filter(|&b| b != reverse(a)).collect()
+        let mut out = Vec::new();
+        self.for_each_allowed(node, came_from, ignore_blocks, |b| out.push(b));
+        out
+    }
+
+    /// `allowed_next`와 같은 arc를 같은 순서로 넘기되 Vec을 만들지 않는다 (경로 찾기 안쪽 반복용).
+    fn for_each_allowed(
+        &self,
+        node: u32,
+        came_from: Option<u32>,
+        ignore_blocks: bool,
+        mut f: impl FnMut(u32),
+    ) {
+        let open = |b: u32| {
+            if ignore_blocks {
+                self.arcs[b as usize].as_ref().is_some_and(|a| !a.removed)
+            } else {
+                self.arc_open(b)
             }
-            _ => open,
+        };
+        let outs = &self.node_out[node as usize];
+        let skip = came_from
+            .map(reverse)
+            .filter(|&rev| outs.iter().any(|&b| b != rev && open(b)));
+        for &b in outs {
+            if Some(b) != skip && open(b) {
+                f(b);
+            }
         }
     }
 
@@ -634,6 +714,32 @@ impl Traffic {
         });
         self.schedule(depart_ms.max(self.now_ms), Event::Depart(id));
         Some(id)
+    }
+
+    /// 경로를 지금 찾지 않고 차량을 예약한다. 출발할 때(`Event::Depart`) 어차피 지금 혼잡으로 새로 찾으므로
+    /// 하루 통행 수만 건을 한꺼번에 예약하는 시 전체 맵에서 경로 찾기를 반으로 줄이고 하루에 고루 나눈다 (ADR 0009).
+    /// 부르는 쪽이 출발·도착이 같은 강연결 요소 안임을 보장해야 한다 (아니면 출발할 때 취소됨).
+    pub fn add_trip_deferred(&mut self, origin: u32, dest: u32, depart_ms: u64) -> u32 {
+        let id = self.vehicles.len() as u32;
+        self.vehicles.push(Vehicle {
+            id,
+            origin,
+            dest,
+            depart_ms,
+            arrive_ms: None,
+            state: VehicleState::Scheduled,
+            route: Vec::new(),
+            step: None,
+            lane: None,
+            trace: Vec::new(),
+            lane_start_ms: 0,
+            lane_travel_ms: 0,
+            wait_since_ms: 0,
+            reroute_at_ms: 0,
+            at_end: false,
+        });
+        self.schedule(depart_ms.max(self.now_ms), Event::Depart(id));
+        id
     }
 
     fn schedule(&mut self, t: u64, e: Event) {
@@ -668,11 +774,22 @@ impl Traffic {
                 };
                 if let Some(r) = self.route_now(origin, dest, None) {
                     self.vehicles[v as usize].route = r;
+                } else if self.vehicles[v as usize].route.is_empty() {
+                    // 경로를 미뤄 둔 통행(`add_trip_deferred`): 지금 막힌 길도 열린 것으로 보고 찾고,
+                    // 그래도 없으면(도로를 없애 끊김) 출발하지 않는다
+                    match self.route_with(origin, dest, None, false, true) {
+                        Some(r) => self.vehicles[v as usize].route = r,
+                        None => {
+                            self.vehicles[v as usize].state = VehicleState::Cancelled;
+                            self.cancelled += 1;
+                            return;
+                        }
+                    }
                 }
                 self.vehicles[v as usize].state = VehicleState::WaitingToEnter;
                 self.vehicles[v as usize].wait_since_ms = self.now_ms;
-                self.vehicles[v as usize].reroute_at_ms = self.now_ms + REROUTE_WAIT_MS;
-                self.vehicles[v as usize].reroute_at_ms = self.now_ms + REROUTE_WAIT_MS;
+                self.vehicles[v as usize].reroute_at_ms = self.now_ms + self.reroute_wait_ms();
+                self.vehicles[v as usize].reroute_at_ms = self.now_ms + self.reroute_wait_ms();
                 self.nodes[origin as usize].waiting.push(v);
                 work.push_back(origin);
             }
@@ -848,10 +965,10 @@ impl Traffic {
                                 next = self.next_arc(v);
                             }
                         }
-                        self.vehicles[v as usize].reroute_at_ms = now + REROUTE_WAIT_MS;
+                        self.vehicles[v as usize].reroute_at_ms = now + self.reroute_wait_ms();
                     }
                     let mut lane = self.pick_lane(next);
-                    if lane.is_none() && now >= since + JAM_RELIEF_WAIT_MS {
+                    if lane.is_none() && now >= since + self.jam_relief_wait_ms() {
                         // ② 그래도 막혀 있으면 용량을 넘겨서라도 들어간다 (교착 해소)
                         lane = self.pick_lane_over_capacity(next);
                         if lane.is_some() {
@@ -860,7 +977,7 @@ impl Traffic {
                     }
                     if lane.is_none() {
                         let r = self.vehicles[v as usize].reroute_at_ms;
-                        let t = r.min(since + JAM_RELIEF_WAIT_MS).max(now + 1);
+                        let t = r.min(since + self.jam_relief_wait_ms()).max(now + 1);
                         wake = Some(wake.map_or(t, |w| w.min(t)));
                     }
                     lane
@@ -877,8 +994,8 @@ impl Traffic {
                 .expect("대기 중");
             self.nodes[n as usize].waiting.remove(pos);
             match old_lane {
-                Some(l) => self.lanes[l as usize].free_at = now + SATURATION_HEADWAY_MS,
-                None => self.nodes[n as usize].spawn_free_at = now + SATURATION_HEADWAY_MS,
+                Some(l) => self.lanes[l as usize].free_at = now + self.headway_ms(),
+                None => self.nodes[n as usize].spawn_free_at = now + self.headway_ms(),
             }
             if let Some(old) = old_lane {
                 self.leave_lane(old, v, work);

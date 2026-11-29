@@ -1,4 +1,4 @@
-"""맵 패키지 manifest.json (v0) 생성. 형식은 schema/map-package/README.md 참고."""
+﻿"""맵 패키지 manifest.json (v0) 생성. 형식은 schema/map-package/README.md 참고."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ def build_manifest(
     resolution_m: float = 30,
     attribution: list[str] | None = None,
     landcover: dict | None = None,
+    focus: dict | None = None,
 ) -> dict:
     sources = attribution if attribution is not None else list(attr.DEFAULT)
     if not any(s.strip() for s in sources):
@@ -38,4 +39,6 @@ def build_manifest(
     }
     if landcover is not None:
         m["landcover"] = landcover  # 선택 항목 (schema/map-package/README.md)
+    if focus is not None:
+        m["focus"] = focus  # 선택 항목: 클라이언트가 처음 비추는 곳
     return m

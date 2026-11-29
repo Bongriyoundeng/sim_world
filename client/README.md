@@ -12,12 +12,13 @@
 ```sh
 python tools/build_godot_addon.py                 # core/crates/godot 빌드 → addons/dongne_core/bin/
 godot --path client --import --headless           # 처음 한 번 (리소스 가져오기)
-godot --path client                               # 맵 보기 창
+godot --path client                               # 맵 보기 창 (기본: maps/pyeongtaek-city, 로딩 20~30초)
 godot --headless --path client -- --quit-after-load   # 화면 없이 씬 로드 확인 → "MAP_VIEW_OK …"
 godot --path client -- --capture map.png          # 화면 캡처 저장 후 종료
 godot --path client -- --capture s.png --view street   # 가까운 시점 캡처 (overview·street·apartments·boulevard)
 godot --path client -- --capture n.png --view street --time 21:30 --season winter   # 시각·계절 지정
-godot --path client -- --map D:/other/map-package  # 다른 맵 패키지
+godot --path client -- --map D:/other/map-package  # 다른 맵 패키지 (예: ../maps/pyeongtaek-station, 1.5 km)
+godot --path client -- --bench 10                 # 로딩 시간·FPS 측정 (ADR 0009)
 godot --headless --path client -- --selftest     # 명령·차량 위치·보간 확인 → "SELFTEST_OK …"
 godot --path client -- --uitest shots/           # 창을 띄워 키·마우스 입력(한글 상태 W·D, 휠, 끌기)과 도구 막대 확인 → "UITEST_OK"
 godot --path client -- --demo frames/            # 출퇴근 장면을 돌리며 프레임 PNG 저장
@@ -86,7 +87,7 @@ godot --path client -- --empty                    # 주민 통행 없이 빈 동
 - 건물 용도는 OSM 값(대부분 `yes`)과 바닥 면적으로 나눈 **표시용 가정**입니다 ([research-log.md](../docs/design/research-log.md#building-look)). 창문은 텍스처 파일 없이 셰이더로 그립니다.
 - 조명 (`scripts/sky_light.gd`): 맵 위도·경도와 날짜·시각으로 해 위치를 계산합니다 (그림자 4단 분할, 3 km까지). 하늘·노을·밤(창 불빛, 간판 발광, 달빛)이 시각을 따르고, 게임 중에는 시뮬레이션 시각을 따릅니다. `L` 조명 시각 고정/연동, `K` 계절 바꾸기. 근거: [research-log.md](../docs/design/research-log.md#sky-light)
 - 건물 높이는 OSM에 층수가 거의 없어 유형별 **가정** 높이를 씁니다 ([research-log.md](../docs/design/research-log.md#building-height)).
-- Godot는 16비트 PNG를 8비트로 읽어서 지형 높이는 약 (최고−최저)/255 m 단위입니다 (평택역 맵 0.17 m). 표시에는 충분하고, 시뮬레이션은 코어가 원본을 씁니다.
+- Godot는 16비트 PNG를 8비트로 읽어서 지형 높이는 약 (최고−최저)/255 m 단위입니다 (평택역 맵 0.17 m, 평택시 맵 0.88 m). 표시에는 충분하고, 시뮬레이션은 코어가 원본을 씁니다.
 
 ![평택역 맵 보기](../docs/images/pyeongtaek-station-map-view.png)
 

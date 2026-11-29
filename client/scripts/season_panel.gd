@@ -211,6 +211,9 @@ func _build_layer() -> void:
 
 ## 셀 기온 − 그날 최고기온: −1.5 °C 이하 파랑(녹지·수변) → 0 노랑 → +1 °C 빨강(포장).
 static func _heat_color(dt: float) -> Color:
+	# 그날 최고기온과 거의 같은 셀(논밭·빈 땅)은 그리지 않는다 — 시 전체 맵에서 화면을 덮지 않게
+	if absf(dt) < 0.05:
+		return Color(0, 0, 0, 0)
 	if dt < 0.0:
 		return Color(0.2, 0.45, 1.0, 0.6).lerp(Color(1.0, 0.9, 0.2, 0.5), clampf((dt + 1.5) / 1.5, 0, 1))
 	return Color(1.0, 0.9, 0.2, 0.5).lerp(Color(0.9, 0.1, 0.05, 0.7), clampf(dt, 0, 1))
