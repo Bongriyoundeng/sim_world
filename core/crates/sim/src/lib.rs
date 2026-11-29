@@ -14,6 +14,7 @@ pub mod flood;
 pub mod hash;
 pub mod heat;
 pub mod policy;
+pub mod satisfaction;
 pub mod season;
 pub mod snapshot;
 pub mod traffic;

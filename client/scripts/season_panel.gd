@@ -11,8 +11,10 @@ extends Node
 ## 브리핑 문장은 계절 보고서의 값만 쓴다. 근거 검사(verify)를 거친 보좌관 브리핑은 ai/ 쪽
 ## (ai/src/dongne_ai/briefing.py, schema/briefings)이고, 여기서는 같은 항목을 화면용으로 줄여 보인다.
 
-enum Layer { NONE, CONGESTION, HEAT, FLOOD }
-const LAYER_LABELS := ["지표 레이어 없음", "교통 혼잡", "셀 기온", "침수 수심"]
+enum Layer { NONE, CONGESTION, HEAT, FLOOD, SATISFACTION }
+const LAYER_LABELS := ["지표 레이어 없음", "교통 혼잡", "셀 기온", "침수 수심", "시민 만족도"]
+const FACTOR_LABELS := {"commute": "통근", "green": "녹지", "heat": "더위", "flood": "침수", "tax": "세금"}
+const SAT_REFRESH_S := 2.0
 const SEASONS := ["봄", "여름", "가을", "겨울"]
 const SCENARIO := "res://../schema/climate/examples/synthetic.json"
 const LIFT_M := 1.2
@@ -27,6 +29,8 @@ var congestion_t := 0.0
 var reports: Array = []       # 지금까지의 계절 보고서
 var panel_label: RichTextLabel
 var season_button: Button
+var sat := {}                 # 지금 시민 만족도 (3단계 #79): mean·factors·cells
+var sat_t := 0.0
 
 
 func setup(controller: Node) -> void:
@@ -45,6 +49,10 @@ func setup(controller: Node) -> void:
 
 
 func _process(delta: float) -> void:
+	sat_t += delta
+	if sat_t > SAT_REFRESH_S:
+		sat_t = 0.0
+		refresh_satisfaction()
 	if layer == Layer.CONGESTION:
 		congestion_t += delta
 		if congestion_t > 1.0:
@@ -55,7 +63,7 @@ func _process(delta: float) -> void:
 func key(k: Key) -> bool:
 	match k:
 		KEY_H:
-			set_layer((layer + 1) % 4)
+			set_layer((layer + 1) % LAYER_LABELS.size())
 			return true
 		KEY_N:
 			run_season()
@@ -80,6 +88,7 @@ func run_season() -> Dictionary:
 		return {}
 	reports.append(r)
 	ctrl.after_jump()
+	refresh_satisfaction()
 	if layer != Layer.NONE:
 		_build_layer()
 	_refresh_panel()
@@ -119,6 +128,44 @@ func _event_rain() -> PackedFloat32Array:
 	return out
 
 
+## 지금 만족도를 다시 계산한다 (#79). 통근은 오늘 도착한 통행(아직 없으면 어제), 침수는 직전 계절에
+## 강우 사건이 있었을 때만 그 사건 수심을 쓴다.
+func refresh_satisfaction() -> void:
+	var rain := PackedFloat32Array()
+	if not reports.is_empty():
+		var c = reports[-1].get("climate")
+		if c is Dictionary and not c["flood_events"].is_empty():
+			rain = _event_rain()
+	var d: int = world.day()
+	var r = JSON.parse_string(world.satisfaction(d, rain))
+	if r is Dictionary and int(r["trips_used"]) == 0 and d > 0:
+		r = JSON.parse_string(world.satisfaction(d - 1, rain))
+	if r is Dictionary:
+		sat = r
+		if layer == Layer.SATISFACTION:
+			_build_layer()
+
+
+## 만족도 0~100: 50 이하 빨강 → 65 노랑 → 80 이상 초록.
+static func _sat_color(v: float) -> Color:
+	if v < 0.0:
+		return Color(0, 0, 0, 0)
+	if v < 65.0:
+		return Color(0.9, 0.1, 0.1, 0.8).lerp(Color(1.0, 0.85, 0.1, 0.75), clampf((v - 50.0) / 15.0, 0, 1))
+	return Color(1.0, 0.85, 0.1, 0.75).lerp(Color(0.1, 0.75, 0.25, 0.8), clampf((v - 65.0) / 15.0, 0, 1))
+
+
+## 만족도 레이어 높이 (m): 낮은 건물 지붕 위에 띄워 주거 셀 색이 건물에 가리지 않게
+const SAT_LIFT_M := 14.0
+
+
+## "통근 97 · 녹지 15 · …" (낮은 항목부터)
+func factor_text(factors: Dictionary) -> String:
+	var keys := factors.keys()
+	keys.sort_custom(func(a, b): return float(factors[a]) < float(factors[b]))
+	return " · ".join(keys.map(func(k): return "%s %d" % [FACTOR_LABELS.get(k, k), int(round(float(factors[k])))]))
+
+
 # ── 레이어 ───────────────────────────────────────────
 
 func _build_layer() -> void:
@@ -131,6 +178,10 @@ func _build_layer() -> void:
 			var tmax := _event_tmax()
 			layer_node = _cell_mesh(world.heat_cells(tmax), func(t): return _heat_color(t - tmax))
 		Layer.FLOOD: layer_node = _cell_mesh(world.flood_depths(_event_rain()), _flood_color)
+		Layer.SATISFACTION:
+			if sat.is_empty():
+				refresh_satisfaction()
+			layer_node = _cell_mesh(PackedFloat32Array(sat.get("cells", [])), _sat_color, SAT_LIFT_M)
 	if layer_node:
 		layer_node.name = "IndicatorLayer"
 		view.add_child(layer_node)
@@ -150,7 +201,7 @@ static func _flood_color(d: float) -> Color:
 	return Color(0.45, 0.75, 1.0, 0.35).lerp(Color(0.0, 0.15, 0.7, 0.85), clampf(d / 0.3, 0, 1))
 
 
-func _cell_mesh(values: PackedFloat32Array, color: Callable) -> MeshInstance3D:
+func _cell_mesh(values: PackedFloat32Array, color: Callable, lift := LIFT_M) -> MeshInstance3D:
 	var size: Vector2i = world.grid_size()
 	if values.size() != size.x * size.y:
 		return null
@@ -163,7 +214,7 @@ func _cell_mesh(values: PackedFloat32Array, color: Callable) -> MeshInstance3D:
 			if col.a <= 0.0:
 				continue
 			var p: Vector2 = view._cell_center(r, c)
-			var h: float = view.height_at(p) + LIFT_M
+			var h: float = view.height_at(p) + lift
 			st.set_color(col)
 			var q := [
 				Vector3(p.x - half, h, -(p.y + half)), Vector3(p.x + half, h, -(p.y + half)),
@@ -261,7 +312,15 @@ func _refresh_panel() -> void:
 	t += " — %s" % _season_name(r)
 	t += "\n이동 시간  평균 통근 %.1f초%s" % [r["mean_commute_s"], _delta(r, prev, "mean_commute_s", "초")]
 	t += "\n재정  수지 %+.1f억 원 · 부채 %.1f억 원" % [b["balance"] / 1e8, b["debt_after"] / 1e8]
-	t += "\n시민 만족도  [color=#aaaaaa]아직 계산하지 않음[/color]"
+	var s: Dictionary = r.get("satisfaction", {})
+	if not s.is_empty():
+		var sd := ""
+		if prev != null and prev.has("satisfaction"):
+			var dd: float = float(s["mean"]) - float(prev["satisfaction"]["mean"])
+			sd = " (직전과 같음)" if absf(dd) < 0.05 else " (%+.1f)" % dd
+		t += "\n시민 만족도  %.1f점%s\n    [color=#bbbbbb]%s[/color]" % [s["mean"], sd, factor_text(s["factors"])]
+	else:
+		t += "\n시민 만족도  [color=#aaaaaa]아직 계산하지 않음[/color]"
 	t += "\n기후 안전  " + _climate_line(r)
 	t += "\n탄소 배출  [color=#aaaaaa]2단계 이후[/color]"
 	t += "\n\n[b]보좌관 브리핑[/b]"
@@ -276,6 +335,7 @@ func _layer_legend() -> String:
 		Layer.CONGESTION: return "교통 혼잡 (초록 빈 도로 → 빨강 차선 용량의 절반 이상)"
 		Layer.HEAT: return "셀 기온, 그날 최고 %.1f°C 기준 (파랑 −1.5°C → 빨강 +1°C)" % _event_tmax()
 		Layer.FLOOD: return "침수 수심 (연파랑 2 cm → 진파랑 30 cm 통행 불가)"
+		Layer.SATISFACTION: return "시민 만족도, 주민이 사는 셀 (빨강 50점 이하 → 노랑 65 → 초록 80점 이상)"
 	return LAYER_LABELS[layer]
 
 
@@ -314,6 +374,12 @@ func briefing_lines(r: Dictionary, prev) -> Array:
 	if float(b["policy_cost"]) > 0.0:
 		s += ", 정책 비용 %.1f억 원" % (b["policy_cost"] / 1e8)
 	out.append(s + "으로 수지는 %.1f억 원입니다." % (b["balance"] / 1e8))
+	var sat_r: Dictionary = r.get("satisfaction", {})
+	if not sat_r.is_empty():
+		var f: Dictionary = sat_r["factors"]
+		var low = f.keys().reduce(func(a, k): return k if float(f[k]) < float(f[a]) else a)
+		out.append("시민 만족도는 %.1f점이고, 가장 낮은 항목은 %s(%d점)입니다. 만족도 레이어(H)에서 빨간 곳을 보세요." % [
+			sat_r["mean"], FACTOR_LABELS.get(low, low), int(round(float(f[low])))])
 	var c = r.get("climate")
 	if c is Dictionary:
 		for ev in c["heat_events"]:
@@ -355,3 +421,9 @@ func selftest(fails: Array) -> void:
 		fails.append("여름 기후 사건")
 	if spring.is_empty() or "보좌관 브리핑" not in panel_text() or "°C" not in panel_text():
 		fails.append("지표 패널·브리핑")
+	if "만족도" not in panel_text() or not summer.has("satisfaction"):
+		fails.append("만족도 지표")
+	set_layer(Layer.SATISFACTION)
+	if layer_node == null or sat.is_empty():
+		fails.append("만족도 레이어")
+	set_layer(Layer.NONE)

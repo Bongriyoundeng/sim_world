@@ -59,7 +59,7 @@ func setup(controller: Node) -> void:
 	_button(row, "+", _on_speed.bind(1))
 	row.add_child(VSeparator.new())
 	_button(row, "출퇴근", func(): ctrl.make_commute()).tooltip_text = "구역으로 출퇴근 차량 만들기 (C)"
-	layer_button = _button(row, "레이어", func(): ctrl.season_panel.set_layer((ctrl.season_panel.layer + 1) % 4))
+	layer_button = _button(row, "레이어", func(): ctrl.season_panel.set_layer((ctrl.season_panel.layer + 1) % ctrl.season_panel.LAYER_LABELS.size()))
 	layer_button.tooltip_text = "지표 레이어 바꾸기 (H)"
 	_button(row, "계절 진행", func(): ctrl.season_panel.run_season()).tooltip_text = "한 계절 진행 (N)"
 	var spacer := Control.new()

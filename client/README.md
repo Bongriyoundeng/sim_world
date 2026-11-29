@@ -22,13 +22,14 @@ godot --headless --path client -- --selftest     # 명령·차량 위치·보간
 godot --path client -- --uitest shots/           # 창을 띄워 키·마우스 입력(한글 상태 W·D, 휠, 끌기)과 도구 막대 확인 → "UITEST_OK"
 godot --path client -- --demo frames/            # 출퇴근 장면을 돌리며 프레임 PNG 저장
 godot --path client -- --season-capture s.png --layer heat   # 봄·여름 진행 후 지표 레이어(heat·flood·congestion)와 패널 캡처
-godot --path client -- --play-capture p.png --start-hour 7.8 --play-seconds 8 --cam -150,100,450   # 보통 게임처럼 재생한 뒤 실제 화면 캡처 (3단계 완료 기준)
+godot --path client -- --play-capture p.png --start-hour 7.8 --play-seconds 8 --cam -150,100,450 [--layer satisfaction] [--demo-trees] [--demo-road]   # 보통 게임처럼 재생한 뒤 실제 화면 캡처 (3단계 완료 기준)
 godot --path client -- --empty                    # 주민 통행 없이 빈 동네로 시작 (1·2단계 방식)
 ```
 
 ## 플레이 (`scripts/sim_controller.gd`)
 
 - **정보 막대**(3단계 #78): 화면 맨 위에 날짜(연·계절·일)·시각·속도, 인구, 일자리, 예산 잔액이 늘 보입니다. 도로를 놓으면 건설비(가정)만큼 잔액이 바로 줄고 변화가 3초 동안 색으로 표시됩니다. 계절 수지는 계절 진행 때 더해집니다. 근거: [research-log.md](../docs/design/research-log.md#cash)
+- **시민 만족도**(3단계 #79): 주민이 사는 셀마다 통근·녹지·더위·침수·세금 점수의 가중 합(0~100). 정보 막대와 5대 지표에 동네 평균, `H` 레이어 "시민 만족도"에 셀 색(빨강 50점 이하 → 초록 80점 이상). 2초마다 다시 계산합니다. 근거·가정: [research-log.md](../docs/design/research-log.md#satisfaction)
 - **살아 있는 동네**(3단계 #77): 게임을 켜면 06:30부터 60배속으로 시작하고, 실제 건물(용도·연면적)에서 추정한 주민·종사자(평택역 원도심 약 2만 9천 명, 일자리 약 8,700개, 하루 차량 통행 약 4만 건 — 모두 가정값 기반 추정, [research-log.md](../docs/design/research-log.md#land-use))가 날마다 출퇴근·방문합니다. 자정을 넘기면 다음 날 통행을 자동으로 예약하고, 계절 진행도 이 통행을 씁니다. `--start-hour 8`로 시작 시각을 바꿉니다.
 
 | 키·마우스 | 동작 |

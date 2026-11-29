@@ -603,9 +603,15 @@ func top_bar_text(day_s: int) -> String:
 	var pop := "—"
 	if living:
 		pop = "%s명" % thousands(int(city.get("residents", 0)))
-	return "[b]%s  %02d:%02d[/b]  %s    인구 [b]%s[/b]    일자리 %s    예산 %s    만족도 [color=#aaaaaa]준비 중[/color]    탄소 [color=#aaaaaa]준비 중[/color]" % [
+	var sat_txt := "[color=#aaaaaa]—[/color]"
+	var sat: Dictionary = season_panel.sat if season_panel else {}
+	if not sat.is_empty() and float(sat.get("residents", 0.0)) > 0.0:
+		var m := float(sat["mean"])
+		var col := "#7dff8a" if m >= 70.0 else ("#ffd35a" if m >= 50.0 else "#ff7a6a")
+		sat_txt = "[color=%s]%.0f점[/color]" % [col, m]
+	return "[b]%s  %02d:%02d[/b]  %s    인구 [b]%s[/b]    일자리 %s    예산 %s    만족도 %s    탄소 [color=#aaaaaa]준비 중[/color]" % [
 		date, day_s / 3600, (day_s % 3600) / 60, spd, pop,
-		thousands(int(city.get("workers", 0))) if living else "—", cash_txt]
+		thousands(int(city.get("workers", 0))) if living else "—", cash_txt, sat_txt]
 
 
 ## 원 → "12.3억 원" (1억 미만은 "3,400만 원").
@@ -792,6 +798,16 @@ func _play_capture(path: String, seconds: float) -> void:
 		_apply_camera()
 	if toolbar.help_panel.visible:
 		toolbar.toggle_help()
+	if "--demo-trees" in args:
+		# 만족도 확인용: 카메라 중심 400 m 사방에 가로수를 심는다 (정책 전·후 비교 캡처)
+		var c := Vector2(cam_target.x, -cam_target.z)
+		submit({"type": "plant_trees", "area": {"polygon": [
+			{"x": c.x - 200, "y": c.y - 200}, {"x": c.x + 200, "y": c.y - 200},
+			{"x": c.x + 200, "y": c.y + 200}, {"x": c.x - 200, "y": c.y + 200}]}})
+	if "--layer" in args:
+		var names := {"congestion": 1, "heat": 2, "flood": 3, "satisfaction": 4}
+		season_panel.refresh_satisfaction()
+		season_panel.set_layer(names.get(view._arg(args, "--layer", "satisfaction"), 4))
 	if "--demo-road" in args:
 		# 정보 막대 확인용: 화면 가운데 근처에 도로 하나를 놓아 잔액이 줄어드는 것을 보인다
 		await get_tree().create_timer(maxf(seconds - 1.5, 0.5)).timeout
