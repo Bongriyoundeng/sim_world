@@ -43,6 +43,17 @@ pub const MAX_PROPERTY_TAX_RATE: f64 = 0.05;
 /// 새 도로의 최소 길이 (m, 가정).
 pub const MIN_ROAD_LENGTH_M: f64 = 1.0;
 
+/// 정책 미리 보기 결과 (`Simulation::preview`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolicyPreview {
+    /// 바뀔 셀 수
+    pub cells: u32,
+    /// 비용 (원, 다음 계절 예산에서 빠짐)
+    pub cost: f64,
+    /// 계절 재산세 변화 (원): 세율이나 토지가치(공원 등)가 바뀌어서
+    pub property_tax_change: f64,
+}
+
 /// 시뮬레이션 상태.
 #[derive(Debug)]
 pub struct Simulation {
@@ -239,6 +250,44 @@ impl Simulation {
                 })
             }
         }
+    }
+
+    /// 정책 명령을 적용하지 않고 결과만 미리 본다 (3단계 #82 정책 메뉴의 비용 미리 보기).
+    /// 세계를 복사해 같은 정책 함수를 부르므로 실제 적용과 셀 수·비용이 같다.
+    pub fn preview(&self, command: &Command) -> Result<PolicyPreview, String> {
+        let mut w = self.world.clone();
+        let (cells, cost) = match command {
+            Command::PlantTrees { area, canopy } => {
+                policy::plant_trees(&mut w, area, *canopy, &self.policy)?
+            }
+            Command::PocketPark { area } => {
+                policy::pocket_park(&mut w, area, &self.policy, &self.economy)?
+            }
+            Command::PermeablePaving { area, share } => {
+                policy::permeable_paving(&mut w, area, *share, &self.policy)?
+            }
+            Command::SetTaxRate { property_tax_rate } => {
+                let r = *property_tax_rate;
+                if !(r.is_finite() && (0.0..=MAX_PROPERTY_TAX_RATE).contains(&r)) {
+                    return Err(format!(
+                        "재산세율은 0 이상 {MAX_PROPERTY_TAX_RATE} 이하여야 함 ({r})"
+                    ));
+                }
+                (0, 0.0)
+            }
+            _ => return Err("미리 보기를 지원하지 않는 명령".into()),
+        };
+        let mut econ = self.economy.clone();
+        if let Command::SetTaxRate { property_tax_rate } = command {
+            econ.property_tax_rate = *property_tax_rate;
+        }
+        let before = economy::season_budget(&self.world, &self.economy, 0.0, 0.0).property_tax;
+        let after = economy::season_budget(&w, &econ, 0.0, 0.0).property_tax;
+        Ok(PolicyPreview {
+            cells,
+            cost,
+            property_tax_change: after - before,
+        })
     }
 
     fn policy_applied(&mut self, cells: u32, cost: f64) -> CommandResult {

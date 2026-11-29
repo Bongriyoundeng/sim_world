@@ -258,6 +258,34 @@ impl DongneWorld {
         }
     }
 
+    /// 정책 명령(JSON)을 적용하지 않고 미리 본다 (3단계 #82).
+    /// {"ok": true, "cells", "cost", "property_tax_change"} 또는 {"ok": false, "reason"}.
+    #[func]
+    fn preview(&self, command_json: GString) -> GString {
+        let Some(s) = self.sim() else {
+            return GString::new();
+        };
+        let j = match serde_json::from_str::<Command>(&command_json.to_string())
+            .map_err(|e| format!("명령 형식 오류: {e}"))
+            .and_then(|c| s.preview(&c))
+        {
+            Ok(p) => serde_json::json!({
+                "ok": true, "cells": p.cells, "cost": p.cost,
+                "property_tax_change": p.property_tax_change,
+            }),
+            Err(reason) => serde_json::json!({"ok": false, "reason": reason}),
+        };
+        GString::from(j.to_string().as_str())
+    }
+
+    /// 지금 재산세율 (연, 실효).
+    #[func]
+    fn tax_rate(&self) -> f64 {
+        self.sim()
+            .map(|s| s.economy.property_tax_rate)
+            .unwrap_or(0.0)
+    }
+
     /// 지금까지 처리한 명령 결과 (JSON 배열).
     #[func]
     fn outcomes_json(&self) -> GString {
