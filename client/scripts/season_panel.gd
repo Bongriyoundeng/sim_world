@@ -92,6 +92,8 @@ func run_season() -> Dictionary:
 	reports.append(r)
 	if ctrl.voices:
 		ctrl.voices.season(r, reports[-2] if reports.size() > 1 else null)
+	if ctrl.goals:
+		ctrl.goals.evaluate(r)
 	ctrl.after_jump()
 	refresh_satisfaction()
 	if layer != Layer.NONE:
@@ -160,6 +162,8 @@ func refresh_satisfaction() -> void:
 				cb[k] = float(rc[k]) / days
 	if cb is Dictionary:
 		carbon = cb
+	if ctrl.goals and not ctrl.goals.goals.is_empty():
+		ctrl.goals.render()
 
 
 ## 만족도 0~100: 50 이하 빨강 → 65 노랑 → 80 이상 초록.
@@ -293,7 +297,7 @@ func _make_panel() -> void:
 	panel.anchor_right = 1.0
 	panel.offset_left = -440
 	panel.offset_right = -12
-	panel.offset_top = 150
+	panel.offset_top = 178
 	layer_c.add_child(panel)
 	var box := VBoxContainer.new()
 	panel.add_child(box)

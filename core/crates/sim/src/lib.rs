@@ -40,6 +40,8 @@ pub const TICK_MS: u64 = 100;
 pub const ROAD_SNAP_RADIUS_M: f64 = 5.0;
 /// 재산세 실효 세율 상한 (연, 가정 — 지방세법 제111조 토지 재산세율 0.2~0.5%보다 넉넉히 둔 입력 검사용).
 pub const MAX_PROPERTY_TAX_RATE: f64 = 0.05;
+/// 보상금 한 번의 상한 (원, 입력 검사용).
+pub const MAX_GRANT: f64 = 10_000_000_000.0;
 /// 새 도로의 최소 길이 (m, 가정).
 pub const MIN_ROAD_LENGTH_M: f64 = 1.0;
 
@@ -74,6 +76,8 @@ pub struct Simulation {
     pub policy_cost_pending: f64,
     /// 기후 정책 계수 (#41)
     pub policy: policy::PolicyParams,
+    /// 받은 보상금 합 (원, `grant` 명령, 3단계 #85). 예산 잔액에 더해진다
+    pub grants: f64,
     /// true면 하루 수요(`add_day_demand_at`)에 건물 기반 출퇴근·방문 통행(#36)을 더한다.
     /// 게임 클라이언트가 켠다 (3단계 #77). 기본값 false는 1·2단계 시나리오와 같은 결과를 낸다
     pub building_demand: bool,
@@ -96,6 +100,7 @@ impl Simulation {
             start_year: season::DEFAULT_START_YEAR,
             policy_cost_pending: 0.0,
             building_demand: false,
+            grants: 0.0,
             policy: policy::PolicyParams::default(),
             economy: economy::EconomyParams::default(),
         }
@@ -113,6 +118,7 @@ impl Simulation {
                 .map(|s| s.budget.balance)
                 .sum::<f64>()
             - self.policy_cost_pending
+            + self.grants
     }
 
     pub fn tick(&self) -> u64 {
@@ -237,6 +243,23 @@ impl Simulation {
                 let (cells, cost) =
                     policy::permeable_paving(&mut self.world, area, *share, &self.policy)?;
                 Ok(self.policy_applied(cells, cost))
+            }
+            Command::Grant { amount, reason } => {
+                let a = *amount;
+                if !(a.is_finite() && a > 0.0 && a <= MAX_GRANT) {
+                    return Err(format!("보상금은 0보다 크고 {MAX_GRANT} 이하여야 함 ({a})"));
+                }
+                if reason.trim().is_empty() {
+                    return Err("보상금에는 이유가 있어야 함".into());
+                }
+                self.grants += a;
+                Ok(CommandResult::Applied {
+                    edge: None,
+                    new_nodes: Vec::new(),
+                    cells: 0,
+                    rerouted: 0,
+                    cost: 0.0,
+                })
             }
             Command::SetZone { area, zone } => {
                 let cells = self.world.zones.resolve(area)?;

@@ -75,6 +75,8 @@ pub enum Command {
         #[serde(default)]
         share: Option<f64>,
     },
+    /// 보상금 (3단계 #85 계절 목표): 예산 잔액에 `amount`원을 더한다 (0 초과 100억 이하).
+    Grant { amount: f64, reason: String },
 }
 
 /// 명령 처리 결과. 코어 → 클라이언트·AI 이벤트.
@@ -137,6 +139,10 @@ mod tests {
             "../../../../schema/commands/examples/remove_road.json"
         ));
         assert_eq!(remove, Command::RemoveRoad { edge: 42 });
+        let grant = round_trip(include_str!(
+            "../../../../schema/commands/examples/grant.json"
+        ));
+        assert!(matches!(grant, Command::Grant { amount, .. } if amount == 500_000_000.0));
         let cells = round_trip(include_str!(
             "../../../../schema/commands/examples/set_zone_cells.json"
         ));

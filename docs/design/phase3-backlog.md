@@ -111,5 +111,6 @@
 | P3-6 (#82) 정책 메뉴 | 완료 | #92 | [미리 보기](../images/phase3/82-policy-preview.png) |
 | P3-7 (#83) 정책 즉시 반응 | 일부 (기온·만족도 변화 표시 됨, 지도 위 나무·포장 모양 남음) | #92 | [적용](../images/phase3/82-policy-applied.png) |
 | P3-8 (#84) 메뉴·저장 | 완료 (불러오기 느림 → #94) | #93 | [시작 메뉴](../images/phase3/84-start-menu.png) |
-| P3-5 (#81) 시민 목소리 | 완료 | 다음 PR | [피드](../images/phase3/81-citizen-voices.png) |
-| P3-9 (#85), P3-10 (#86), P3-11 (#87), #94 | 남음 | | |
+| P3-5 (#81) 시민 목소리 | 완료 | #95 | [피드](../images/phase3/81-citizen-voices.png) |
+| P3-9 (#85) 계절 목표 | 완료 | 다음 PR | [결과](../images/phase3/85-goals-result.png) |
+| P3-10 (#86), P3-11 (#87), #94 | 남음 | | |
