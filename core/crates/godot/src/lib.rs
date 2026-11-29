@@ -476,6 +476,12 @@ impl DongneWorld {
             .unwrap_or_default()
     }
 
+    /// 예산 잔액 (원). 시작 자금 + 계절 수지 합 − 아직 반영 안 한 공사·정책 비용 (3단계 #78).
+    #[func]
+    fn cash(&self) -> f64 {
+        self.sim().map(|s| s.cash()).unwrap_or(0.0)
+    }
+
     /// 지금 날짜 (0부터).
     #[func]
     fn day(&self) -> i64 {
