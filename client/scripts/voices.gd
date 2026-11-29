@@ -2,12 +2,20 @@ extends CanvasLayer
 ## 시민 목소리 피드 (3단계 #81).
 ##
 ## 시뮬레이션에서 나온 사실(정책 적용 결과, 계절 보고서, 그날 교통, 만족도 항목)만 인용하는 짧은 주민 메시지를
-## 화면 왼쪽에 최근 것부터 보여 준다. 실제 인물이 아니라 "역 북쪽 주민" 같은 위치로만 부른다.
+## 화면 왼쪽에 최근 것부터 보여 준다. 도시 소식은 가상의 단골 주민이, 지역 정책은 그곳 주민이 전한다.
 ## 문장은 템플릿이고, 숫자는 모두 넘겨받은 값 그대로 쓴다 (ai/ 브리핑과 같은 원칙: 시뮬 통계에 있는 사실만).
 
 const MAX_ITEMS := 5
 const TONE_COLORS := {"good": "#8dff9a", "bad": "#ffaa80", "info": "#d8e4ff"}
 const DAILY_HOUR := 19   # 매일 이 시각에 그날 이야기 하나
+const FACTOR_PRIORITY := ["commute", "green", "heat", "flood", "tax"]
+const FACTOR_SPEAKERS := {
+	"commute": "하늘 · 통근 주민",
+	"green": "지수 · 산책 주민",
+	"heat": "영자 · 더위에 민감한 주민",
+	"flood": "은서 · 물길을 살피는 주민",
+	"tax": "민호 · 집주인",
+}
 
 var ctrl: Node
 var world: RefCounted
@@ -84,45 +92,87 @@ func water_policy(label_: String, center: Vector2, dflood_cm: float, ds: float, 
 
 func tax(rate: float, ds: float) -> void:
 	if ds < -0.05:
-		push("집주인", "\"재산세가 %.2f%%라니, 부담돼요.\" (만족도 %+.1f)" % [rate * 100.0, ds], "bad")
+		push(FACTOR_SPEAKERS["tax"], "\"재산세가 %.2f%%라니, 부담돼요.\" (만족도 %+.1f)" % [rate * 100.0, ds], "bad")
 	elif ds > 0.05:
-		push("집주인", "\"세금이 %.2f%%로 내려 한숨 돌렸어요.\" (만족도 %+.1f)" % [rate * 100.0, ds], "good")
+		push(FACTOR_SPEAKERS["tax"], "\"세금이 %.2f%%로 내려 한숨 돌렸어요.\" (만족도 %+.1f)" % [rate * 100.0, ds], "good")
 
 
 func road(cost: float) -> void:
-	push("운전자", "\"새 길이 났네요. 공사비 %s가 들었대요.\"" % ctrl.won(cost), "info")
+	push(FACTOR_SPEAKERS["commute"], "\"새 길이 났네요. 공사비 %s가 들었대요.\"" % ctrl.won(cost), "info")
 
 
-## 계절 보고서에서: 통근 변화, 침수 차단, 폭염 노출, 만족도 가장 낮은 항목.
+## 계절 보고서에서: 통근 변화, 침수 차단, 폭염 노출, 만족도 최저 항목과 가장 크게 변한 항목.
 func season(r: Dictionary, prev) -> void:
 	var c = r.get("climate")
 	if c is Dictionary:
-		for ev in c["flood_events"]:
+		for ev in c.get("flood_events", []):
 			var f: Dictionary = ev["flood"]
 			if int(f["closed_edges"]) > 0:
-				push("통복천 근처 주민", "\"'%s' 때 길이 %d곳 잠겼어요. 물이 %.0f cm까지 찼어요.\"" % [
+				push(FACTOR_SPEAKERS["flood"], "\"'%s' 때 길이 %d곳 잠겼어요. 물이 %.0f cm까지 찼어요.\"" % [
 					ev["name"], int(f["closed_edges"]), float(f["max_depth_m"]) * 100.0], "bad")
-		for ev in c["heat_events"]:
+		for ev in c.get("heat_events", []):
 			var h: Dictionary = ev["heat"]
 			if int(h["exposed_residents"]) > 0:
-				push("어르신", "\"'%s'(최고 %.1f°C)에 우리 동네 %d명이 33°C 넘는 곳에 있었대요.\"" % [
+				push(FACTOR_SPEAKERS["heat"], "\"'%s'(최고 %.1f°C)에 우리 동네 %d명이 33°C 넘는 곳에 있었대요.\"" % [
 					ev["name"], float(h["tmax_c"]), int(h["exposed_residents"])], "bad")
-	if prev != null:
+	if prev is Dictionary and _is_finite_number(r.get("mean_commute_s")) and _is_finite_number(prev.get("mean_commute_s")):
 		var d: float = float(r["mean_commute_s"]) - float(prev["mean_commute_s"])
 		if absf(d) >= 1.0:
-			push("출근하는 주민", "\"출근길이 %.0f초 %s.\"" % [absf(d), "늘었어요" if d > 0 else "줄었어요"], "bad" if d > 0 else "good")
-	var s: Dictionary = r.get("satisfaction", {})
-	if not s.is_empty():
-		var f: Dictionary = s["factors"]
-		var low = f.keys().reduce(func(a, k): return k if float(f[k]) < float(f[a]) else a)
+			push(FACTOR_SPEAKERS["commute"], "\"출근길이 %.0f초 %s.\"" % [absf(d), "늘었어요" if d > 0 else "줄었어요"], "bad" if d > 0 else "good")
+	var factors := _factors(r)
+	var valid_keys := factors.keys().filter(func(k): return _is_factor_score(factors[k]))
+	if not valid_keys.is_empty():
+		var low = valid_keys.reduce(func(a, k): return k if float(factors[k]) < float(factors[a]) else a)
 		var lines := {
 			"green": "\"동네에 나무랑 쉴 곳이 너무 없어요.\"",
 			"heat": "\"여름에 그늘이 없어서 걷기가 힘들어요.\"",
 			"commute": "\"출퇴근이 너무 오래 걸려요.\"",
 			"flood": "\"비만 오면 길이 잠길까 걱정이에요.\"",
-			"tax": "\"세금이 너무 올랐어요.\"",
+			"tax": "\"세금 부담이 커요.\"",
 		}
-		push("동네 주민", "%s (만족도 %s 항목 %d점)" % [lines.get(low, ""), ctrl.season_panel.FACTOR_LABELS.get(low, low), int(round(float(f[low])))], "bad" if float(f[low]) < 50.0 else "info")
+		var score := float(factors[low])
+		push(FACTOR_SPEAKERS.get(low, "동네 주민"), "%s (만족도 %s 항목 %d점)" % [
+			lines.get(low, ""), ctrl.season_panel.FACTOR_LABELS.get(low, low), int(round(score))],
+			"bad" if score < 50.0 else "info")
+	if prev is Dictionary:
+		_follow_up(factors, _factors(prev))
+
+
+static func _factors(report: Dictionary) -> Dictionary:
+	var satisfaction = report.get("satisfaction")
+	if satisfaction is Dictionary:
+		var factors = satisfaction.get("factors")
+		if factors is Dictionary:
+			return factors
+	return {}
+
+
+static func _is_finite_number(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value))
+
+
+static func _is_factor_score(value: Variant) -> bool:
+	return _is_finite_number(value) and float(value) >= 0.0 and float(value) <= 100.0
+
+
+func _follow_up(current: Dictionary, previous: Dictionary) -> void:
+	var biggest := ""
+	var biggest_delta := 0.0
+	for factor in FACTOR_PRIORITY:
+		var before = previous.get(factor)
+		var after = current.get(factor)
+		if not _is_factor_score(before) or not _is_factor_score(after):
+			continue
+		var delta := float(after) - float(before)
+		if absf(delta) > absf(biggest_delta):
+			biggest = factor
+			biggest_delta = delta
+	if absf(biggest_delta) < 2.0:
+		return
+	var rising := biggest_delta > 0.0
+	push(FACTOR_SPEAKERS[biggest], "\"지난 계절보다 %s 점수가 %s.\" (%.1f → %.1f점)" % [
+		ctrl.season_panel.FACTOR_LABELS[biggest], "올랐어요" if rising else "내렸어요",
+		float(previous[biggest]), float(current[biggest])], "good" if rising else "bad")
 
 
 ## 매일 저녁 그날 교통 이야기 (게임이 진행 중일 때).
@@ -136,4 +186,4 @@ func daily_tick() -> void:
 	if not tr is Dictionary or int(tr["arrived"]) == 0:
 		return
 	var m := float(tr["mean_travel_s"]) / 60.0
-	push("퇴근한 주민", "\"오늘 동네 차량 통행이 %s건 예정이었고, 지금까지 평균 %.1f분 걸렸대요.\"" % [ctrl.thousands(int(ctrl.city.get("trips", 0))), m], "good" if m < 5.0 else "info")
+	push(FACTOR_SPEAKERS["commute"], "\"오늘 동네 차량 통행이 %s건 예정이었고, 지금까지 평균 %.1f분 걸렸대요.\"" % [ctrl.thousands(int(ctrl.city.get("trips", 0))), m], "good" if m < 5.0 else "info")
