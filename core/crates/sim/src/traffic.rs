@@ -33,6 +33,12 @@ pub const REROUTE_WAIT_MS: u64 = 60_000;
 /// 대기열 모델에서 서로 막힌 순환이 영원히 풀리지 않는 것을 막는 마지막 수단이며, 몇 번 일어났는지
 /// `TrafficStats::jam_relief`로 센다.
 pub const JAM_RELIEF_WAIT_MS: u64 = 300_000;
+/// 신호 교차로 묶기 거리 (m). 신호가 있는 두 노드를 잇는 이보다 짧은 arc는 한 교차로 안의 연결로로 보고
+/// 끝 노드 신호가 제어하지 않는다. OSM은 분리 차로가 만나는 큰 교차로를 노드 여러 개로 그려서, 노드마다
+/// 따로 신호를 주면 짧은 연결로(차량 1~2대 자리)가 두 신호 사이에 갇혀 처리량이 주기당 1대로 떨어진다(#50).
+/// SUMO netconvert의 `--tls.join-dist` 기본값 20과 `--tls.uncontrolled-within`(묶인 신호 안의 엣지는
+/// 제어하지 않음)을 따름. research-log.md#signal-join
+pub const TLS_JOIN_DIST_M: f64 = 20.0;
 
 /// 결정론적 난수 (SplitMix64). 같은 시드면 같은 수열.
 #[derive(Debug, Clone)]
@@ -121,6 +127,8 @@ struct ArcInfo {
     dir_in: (f64, f64),
     /// tertiary 이상 간선 (신호 위치 규칙)
     major: bool,
+    /// 엣지 길이 (m)
+    length_m: f64,
 }
 
 /// 신호 위치 규칙에서 간선으로 보는 도로 유형 (tertiary 이상과 그 연결로).
@@ -279,6 +287,7 @@ impl Traffic {
                     removed: e.removed,
                     dir_in: ((b.0 - a.0) / len, (b.1 - a.1) / len),
                     major: is_major_road(&e.highway),
+                    length_m: e.length_m,
                 });
                 let out = &mut self.node_out[tail as usize];
                 out.push(arc);
@@ -355,6 +364,24 @@ impl Traffic {
                 }
             }
             self.nodes[n].signal = signal;
+        }
+        // 묶인 신호 교차로 안의 짧은 연결로는 끝 노드 신호가 제어하지 않는다 (TLS_JOIN_DIST_M)
+        for n in 0..self.nodes.len() {
+            let Some(sig) = &self.nodes[n].signal else {
+                continue;
+            };
+            let internal: Vec<u32> = sig
+                .phase_of
+                .iter()
+                .map(|&(a, _)| a)
+                .filter(|&a| {
+                    let ai = self.arc(a);
+                    ai.length_m < TLS_JOIN_DIST_M && self.nodes[ai.tail as usize].signal.is_some()
+                })
+                .collect();
+            if let Some(sig) = self.nodes[n].signal.as_mut() {
+                sig.phase_of.retain(|(a, _)| !internal.contains(a));
+            }
         }
     }
 
