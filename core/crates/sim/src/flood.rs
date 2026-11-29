@@ -86,8 +86,41 @@ impl FloodReport {
             "rain_total_mm": self.rain_total_mm,
             "peak_depth_by_hour": self.peak_depth_by_hour,
             "closed_edges_by_hour": self.closed_edges_by_hour.iter().map(Vec::len).collect::<Vec<_>>(),
+            "closed_edge_ids": self.closed_edge_ids(),
+            "deepest_cells": cells_json(&top_cells(&self.max_depth_m, self.cols, 5)),
         })
     }
+
+    /// 하루 동안 한 번이라도 막힌 엣지 (번호 순).
+    pub fn closed_edge_ids(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .closed_edges_by_hour
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// 값이 큰 셀 `n`개 `(행, 열, 값)` (동률이면 셀 번호 순). 보좌관 브리핑의 지도 근거.
+pub fn top_cells(values: &[f64], cols: u32, n: usize) -> Vec<(u32, u32, f64)> {
+    let mut idx: Vec<usize> = (0..values.len()).collect();
+    idx.sort_by(|&a, &b| values[b].total_cmp(&values[a]).then(a.cmp(&b)));
+    idx.into_iter()
+        .take(n)
+        .map(|i| (i as u32 / cols, i as u32 % cols, values[i]))
+        .collect()
+}
+
+/// `top_cells` 결과를 JSON 배열 `[[행, 열, 값], ...]`로.
+pub fn cells_json(cells: &[(u32, u32, f64)]) -> serde_json::Value {
+    cells
+        .iter()
+        .map(|&(r, c, v)| serde_json::json!([r, c, v]))
+        .collect()
 }
 
 /// 셀 유출계수 (토지 피복 + 공원 구역). 하천 셀은 1.
