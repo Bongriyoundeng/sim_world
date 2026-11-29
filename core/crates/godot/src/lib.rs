@@ -507,6 +507,20 @@ impl DongneWorld {
         GString::from(j.to_string().as_str())
     }
 
+    /// `day`(0부터) 하루의 탄소 배출 추정 JSON: vehicle_km·traffic_t·building_t·total_t (3단계 #80).
+    #[func]
+    fn carbon_json(&self, day: i64) -> GString {
+        self.sim()
+            .map(|s| {
+                let r = s.carbon(
+                    day.max(0) as u32,
+                    &dongne_sim_core::carbon::CarbonParams::default(),
+                );
+                GString::from(r.to_json().to_string().as_str())
+            })
+            .unwrap_or_default()
+    }
+
     /// 예산 잔액 (원). 시작 자금 + 계절 수지 합 − 아직 반영 안 한 공사·정책 비용 (3단계 #78).
     #[func]
     fn cash(&self) -> f64 {
