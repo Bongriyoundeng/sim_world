@@ -155,3 +155,44 @@ fn budget_responds_to_tax_rate_and_roads() {
     assert!(costly.balance < 0.0 && costly.debt_after > 100.0);
     let _ = ZoneArea::Cells(vec![]);
 }
+
+/// 칸 나누기로 찾은 가장 가까운 간선 거리가 모든 선분을 다 본 값과 같은지 (평택역 맵, ADR 0009).
+#[test]
+fn land_values_match_brute_force_on_pyeongtaek() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../maps/pyeongtaek-station");
+    let w = dongne_world::load_map(&dir).unwrap();
+    let p = EconomyParams::default();
+    let fast = land_values(&w, &p);
+    let segs: Vec<((f64, f64), (f64, f64))> = w
+        .road_graph
+        .edges
+        .iter()
+        .filter(|e| !e.removed && dongne_sim_core::traffic::is_major_road(&e.highway))
+        .flat_map(|e| e.points.windows(2).map(|s| (s[0], s[1])))
+        .collect();
+    let cap = (p.capitalization_discount + p.reference_tax_rate)
+        / (p.capitalization_discount + p.property_tax_rate);
+    let z = &w.zones;
+    for r in 0..z.rows {
+        for c in 0..z.cols {
+            let (x, y) = z.cell_center(r, c);
+            let d = segs
+                .iter()
+                .map(|&(a, b)| {
+                    let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+                    let l2 = vx * vx + vy * vy;
+                    let t = if l2 > 0.0 {
+                        (((x - a.0) * vx + (y - a.1) * vy) / l2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    dongne_world::road_graph::norm(a.0 + vx * t - x, a.1 + vy * t - y)
+                })
+                .fold(f64::INFINITY, f64::min);
+            let want =
+                p.base_land_value * (1.0 + p.access_weight / (1.0 + d / p.access_distance_m)) * cap;
+            assert_eq!(fast[(r * z.cols + c) as usize], want, "셀 ({r}, {c})");
+        }
+    }
+}

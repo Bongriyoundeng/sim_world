@@ -1,0 +1,40 @@
+{
+  "format_version": 0,
+  "name": "pyeongtaek-city",
+  "origin": {
+    "lat": 37.0212,
+    "lon": 126.9584
+  },
+  "crs": "local-meters",
+  "extent_m": {
+    "width": 35200,
+    "height": 27500
+  },
+  "terrain": {
+    "file": "terrain.png",
+    "resolution_m": 30,
+    "min_elevation_m": -19.99,
+    "max_elevation_m": 203.64
+  },
+  "attribution": [
+    "© OpenStreetMap contributors (ODbL 1.0)",
+    "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+  ],
+  "landcover": {
+    "file": "landcover.png",
+    "resolution_m": 30,
+    "channels": {
+      "r": "impervious",
+      "g": "canopy",
+      "b": "water"
+    },
+    "scale": 255
+  },
+  "focus": {
+    "name": "평택역 원도심",
+    "lat": 36.993,
+    "lon": 127.087,
+    "x": 11448.0,
+    "y": -3121.8
+  }
+}

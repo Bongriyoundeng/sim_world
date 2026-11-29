@@ -52,22 +52,43 @@ def build_package(
     cache_dir: Path | None = None,
     refresh: bool = False,
     terrain: bool = True,
+    height_m: float | None = None,
+    pbf: Path | None = None,
+    focus: tuple[float, float, str] | None = None,
 ) -> dict:
+    """가로 size_m × 세로 height_m(없으면 정사각형) 맵 패키지. pbf가 있으면 Overpass 대신 그 추출본에서 읽는다."""
+    width_m = size_m
+    height_m = size_m if height_m is None else height_m
     proj = LocalProjection(lat, lon)
-    bbox = proj.bbox(size_m, size_m)
-    osm = OsmData.from_overpass(overpass(map_query(bbox), cache_dir, refresh))
+    bbox = proj.bbox(width_m, height_m)
+    if pbf is not None:
+        from .pbf import read_pbf_cached
 
-    roads = build_roads(osm, proj, size_m, size_m)
-    buildings = build_buildings(osm, proj, size_m, size_m)
+        osm = OsmData.from_overpass(read_pbf_cached(pbf, bbox, cache_dir, refresh))
+    else:
+        osm = OsmData.from_overpass(overpass(map_query(bbox), cache_dir, refresh))
+
+    roads = build_roads(osm, proj, width_m, height_m)
+    buildings = build_buildings(osm, proj, width_m, height_m)
 
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    size_out = int(size_m) if float(size_m).is_integer() else size_m
+
+    def whole(v: float):
+        return int(v) if float(v).is_integer() else v
+
     lo = hi = 0.0
     if terrain:
-        _, lo, hi = build_terrain(out, lat, lon, size_m, size_m, cache_dir=cache_dir)
-    lc = build_landcover(out, osm, proj, size_m, size_m)
-    manifest = build_manifest(name, lat, lon, size_out, size_out, lo, hi, landcover=landcover_info())
+        _, lo, hi = build_terrain(out, lat, lon, width_m, height_m, cache_dir=cache_dir)
+    lc = build_landcover(out, osm, proj, width_m, height_m)
+    focus_info = None
+    if focus is not None:
+        fx, fy = proj.to_local(focus[0], focus[1])
+        focus_info = {"name": focus[2], "lat": focus[0], "lon": focus[1], "x": round(fx, 1), "y": round(fy, 1)}
+    manifest = build_manifest(
+        name, lat, lon, whole(width_m), whole(height_m), lo, hi, landcover=landcover_info(),
+        focus=focus_info,
+    )
     (out / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -81,17 +102,22 @@ def build_package(
     s["min_elevation_m"], s["max_elevation_m"] = lo, hi
     s["landcover_mean"] = {k: float(v.mean()) for k, v in lc.items()}
     s["landcover"] = lc
-    (out / "README.md").write_text(_readme(name, lat, lon, size_m, command, s), encoding="utf-8")
+    s["source"] = "Geofabrik 추출본 " + Path(pbf).name if pbf is not None else "Overpass"
+    (out / "README.md").write_text(
+        _readme(name, lat, lon, width_m, height_m, command, s), encoding="utf-8"
+    )
     return s
 
 
-def _readme(name: str, lat: float, lon: float, size_m: float, command: str, s: dict) -> str:
+def _readme(
+    name: str, lat: float, lon: float, size_m: float, height_m: float, command: str, s: dict
+) -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     south, west, north, east = s["bbox"]
     lcm = s["landcover_mean"]
     if s["terrain"]:
         terrain_line = (
-            f"16비트 그레이스케일 높이맵 {math.ceil(size_m / 30)}×{math.ceil(size_m / 30)} (30m 셀, 행 0 = 북쪽). "
+            f"16비트 그레이스케일 높이맵 {math.ceil(size_m / 30)}×{math.ceil(height_m / 30)} (30m 셀, 행 0 = 북쪽). "
             f"픽셀 0~65535 = 고도 {s['min_elevation_m']:g}~{s['max_elevation_m']:g} m. "
             "Copernicus DEM은 지표면 모델(DSM)이라 건물·나무 높이가 섞여 있음"
         )
@@ -99,7 +125,7 @@ def _readme(name: str, lat: float, lon: float, size_m: float, command: str, s: d
         terrain_line = "만들지 않음 (`--no-terrain`)"
     return f"""# {name}
 
-샘플 맵 패키지입니다. 근거: [docs/design/sample-area.md](../../docs/design/sample-area.md)
+맵 패키지입니다. 범위 근거: [ADR 0005](../../docs/adr/0005-sample-area.md)(평택역 원도심), [ADR 0009](../../docs/adr/0009-wider-map.md)(평택시 전체)
 
 ## 출처와 라이선스
 
@@ -117,7 +143,7 @@ def _readme(name: str, lat: float, lon: float, size_m: float, command: str, s: d
 | 항목 | 값 |
 | --- | --- |
 | 원점 (origin) | 북위 {lat}, 동경 {lon} |
-| 크기 | {size_m:g} m × {size_m:g} m (origin 중심) |
+| 크기 | {size_m:g} m × {height_m:g} m (가로 × 세로, origin 중심) |
 | 받은 범위 (bbox) | S {south:.6f}, W {west:.6f}, N {north:.6f}, E {east:.6f} |
 | 좌표 | origin 중심 횡메르카토르, 미터 (x 동쪽, y 북쪽), 소수 2자리 |
 
@@ -141,5 +167,5 @@ cd gis
 ```
 
 - 생성 일시: {now}
-- OSM 데이터 기준 시각 (Overpass): {s["osm_timestamp"]}
+- OSM 데이터 기준 시각 ({s.get("source", "Overpass")}): {s["osm_timestamp"]}
 """

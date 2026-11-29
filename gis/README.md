@@ -14,9 +14,20 @@ uv run python -m dongne_gis build --name pyeongtaek-station --lat 36.993 --lon 1
 uv run python -m dongne_gis check --lat 36.993 --lon 127.087 --size 1500   # 평택역·통복천 포함, 통복천 저지대 확인
 ```
 
+시 전체처럼 큰 범위는 공개 Overpass가 받지 못해서, Geofabrik 대한민국 추출본을 `data-raw/geofabrik/`에 받아 `--pbf`로 읽습니다 ([ADR 0009](../docs/adr/0009-wider-map.md)).
+
+```sh
+curl -L -o ../data-raw/geofabrik/south-korea-261128.osm.pbf https://download.geofabrik.de/asia/south-korea/south-korea-261128.osm.pbf
+uv run python -m dongne_gis build --name pyeongtaek-city --lat 37.0212 --lon 126.9584 --size 35200 --height 27500 \
+  --pbf ../data-raw/geofabrik/south-korea-261128.osm.pbf --focus 36.993 127.087 "평택역 원도심" --out ../maps/pyeongtaek-city
+```
+
+`--height`는 세로 길이(없으면 `--size` 정사각형), `--focus`는 게임이 처음 비추는 곳(manifest `focus`)입니다.
+
 | 모듈 | 하는 일 |
 | --- | --- |
 | `fetch.py` | Overpass API에서 bbox 안 도로(`highway`)·건물(`building`)·토지 피복(녹지·수면·주차장 등) 요소를 한 번에 받음. 원본 응답은 저장소의 `data-raw/`에 캐시 (커밋 안 함, `--refresh`로 다시 받기) |
+| `pbf.py` | OSM PBF 추출본에서 bbox 안 같은 요소를 Overpass 응답 모양으로 꺼냄(pyosmium, 4번 훑기). 결과는 `data-raw/pbf-*.json`에 캐시. `find_boundary_bbox`로 행정 경계 bbox |
 | `project.py` | 위경도 → origin 중심 횡메르카토르 미터 좌표 (x 동쪽, y 북쪽) |
 | `roads.py` | `roads.geojson`: LineString, `osm_id`·`highway`·`name`·`lanes`·`oneway`. 구역 경계에서 자르고, `oneway=-1`은 진행 방향으로 뒤집음 |
 | `buildings.py` | `buildings.geojson`: Polygon, `osm_id`·`osm_type`·`building`·`building:levels`·`height`. 무게중심이 구역 안인 건물만, 멀티폴리곤은 바깥 고리마다 하나 |

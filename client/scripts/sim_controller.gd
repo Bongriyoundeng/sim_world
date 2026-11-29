@@ -76,8 +76,9 @@ func _ready() -> void:
 	_make_marker()
 	_make_hud()
 	rebuild_zones()
+	cam_target = Vector3(view.focus.x, 0, -view.focus.y - 60)   # 평택역 원도심에서 시작
 	_apply_camera()
-	season_panel = load("res://scripts/season_panel.gd").new()
+	season_panel =load("res://scripts/season_panel.gd").new()
 	season_panel.name = "SeasonPanel"
 	add_child(season_panel)
 	season_panel.setup(self)
@@ -388,7 +389,8 @@ func _camera_keys(delta: float) -> void:
 ## 마우스가 가리키는 땅 지점을 고정한 채 확대·축소한다 (factor < 1 이면 확대).
 func zoom_at(screen: Vector2, factor: float) -> void:
 	var before = pick(screen)
-	cam_dist = clampf(cam_dist * factor, 40.0, 4000.0)
+	# 가장 멀리는 맵 전체가 보이는 거리까지 (1.5 km 맵은 예전처럼 4 km)
+	cam_dist = clampf(cam_dist * factor, 40.0, maxf(4000.0, maxf(view.extent.x, view.extent.y) * 1.1))
 	_apply_camera()
 	var after = pick(screen)
 	if before != null and after != null:
@@ -530,11 +532,12 @@ func _selftest() -> void:
 	if zones_node.mesh == null:
 		fails.append("구역 표시")
 
-	var id := add_road(Vector2(-700, 700), Vector2(-600, 700))
+	var f: Vector2 = view.focus
+	var id := add_road(f + Vector2(-700, 700), f + Vector2(-600, 700))
 	if id < 0 or world.road_count() != roads0 + 1:
 		fails.append("도로 그리기")
 
-	var edge: int = world.nearest_edge(Vector2(-650, 700), 5.0)
+	var edge: int = world.nearest_edge(f + Vector2(-650, 700), 5.0)
 	submit({"type": "remove_road", "edge": edge})
 	if not world.road_removed(edge):
 		fails.append("도로 삭제")
@@ -654,7 +657,7 @@ func _uitest(dir: String) -> void:
 	season_panel.run_season()
 	season_panel.set_layer(2)
 	cam_dist = 1400
-	cam_target = Vector3(0, 0, 0)
+	cam_target = Vector3(view.focus.x, 0, -view.focus.y)
 	_apply_camera()
 	await _shot(dir, "4_season_layer")
 	if fails.is_empty():
@@ -668,8 +671,11 @@ func _uitest(dir: String) -> void:
 # ── 계절 화면 캡처 ─────────────────────────────────────
 
 func _season_capture(path: String, layer_name: String) -> void:
+	# 좌표는 평택역 원도심(manifest focus) 기준 → 시 전체 맵에서도 같은 곳
+	var f: Vector2 = view.focus
 	var rect := func(x0, y0, x1, y1): return {"polygon": [
-		{"x": x0, "y": y0}, {"x": x1, "y": y0}, {"x": x1, "y": y1}, {"x": x0, "y": y1}]}
+		{"x": f.x + x0, "y": f.y + y0}, {"x": f.x + x1, "y": f.y + y0},
+		{"x": f.x + x1, "y": f.y + y1}, {"x": f.x + x0, "y": f.y + y1}]}
 	# tests/scenarios/scenario.py와 같은 구역, 가운데 600 m에 가로수
 	submit({"type": "set_zone", "area": rect.call(-700, -700, -300, -300), "zone": "residential"})
 	submit({"type": "set_zone", "area": rect.call(-250, -400, 50, -100), "zone": "office"})
@@ -695,8 +701,11 @@ func _season_capture(path: String, layer_name: String) -> void:
 
 func _start_demo() -> void:
 	DirAccess.make_dir_recursive_absolute(demo_dir)
+	# 좌표는 평택역 원도심(manifest focus) 기준 → 시 전체 맵에서도 같은 곳
+	var f: Vector2 = view.focus
 	var rect := func(x0, y0, x1, y1): return {"polygon": [
-		{"x": x0, "y": y0}, {"x": x1, "y": y0}, {"x": x1, "y": y1}, {"x": x0, "y": y1}]}
+		{"x": f.x + x0, "y": f.y + y0}, {"x": f.x + x1, "y": f.y + y0},
+		{"x": f.x + x1, "y": f.y + y1}, {"x": f.x + x0, "y": f.y + y1}]}
 	# tests/scenarios/scenario.py와 같은 구역
 	submit({"type": "set_zone", "area": rect.call(-700, -700, -300, -300), "zone": "residential"})
 	submit({"type": "set_zone", "area": rect.call(-250, -400, 50, -100), "zone": "office"})
@@ -706,7 +715,7 @@ func _start_demo() -> void:
 	cur = _fetch_positions()
 	prev = cur
 	speed_i = 4                              # 실시간 1초 = 시뮬레이션 60초
-	cam_target = Vector3(-320, 0, 360)
+	cam_target = Vector3(f.x - 320, 0, -f.y + 360)
 	cam_dist = 700
 	cam_yaw = -25
 	cam_pitch = 48
