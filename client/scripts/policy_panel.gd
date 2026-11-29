@@ -230,25 +230,44 @@ func apply_pending() -> void:
 		return
 	var cells := _cells_in(pending["a"], pending["b"])
 	ctrl.season_panel.refresh_satisfaction()
+	# 빗물 정책은 시나리오 집중호우를 넣었을 때 이 영역 최대 수심으로 효과를 보인다 (#83)
+	var water := kind == "permeable_paving" or kind == "pocket_park"
+	var rain: PackedFloat32Array = ctrl.season_panel._event_rain() if water else PackedFloat32Array()
 	var heat_before := _mean_at(world.heat_cells(33.0), cells)
+	var flood_before := _max_at(world.flood_depths(rain), cells) if water else 0.0
 	var sat_before := _sat_at(cells)
 	var label: String = KINDS[kind]["label"]
 	ctrl.submit(pending["cmd"])
+	ctrl.policy_visuals.rebuild()
 	ctrl.season_panel.refresh_satisfaction()
 	if ctrl.season_panel.layer != 0:
 		ctrl.season_panel.set_layer(ctrl.season_panel.layer)
 	var dh := _mean_at(world.heat_cells(33.0), cells) - heat_before
+	var dflood := (_max_at(world.flood_depths(rain), cells) - flood_before) * 100.0 if water else 0.0
 	var ds := _sat_at(cells) - sat_before
 	var c: Vector2 = pending["center"]
-	float_label.text = "%s\n기온 %+.1f°C · 만족도 %+.1f" % [label, dh, ds]
-	float_label.modulate = Color(0.55, 1.0, 0.6) if ds >= 0.0 else Color(1.0, 0.65, 0.45)
+	var effect := "기온 %+.1f°C" % dh
+	if water:
+		effect = "호우 때 최대 수심 %+.0f cm" % dflood
+		if kind == "pocket_park":
+			effect += " · 기온 %+.1f°C" % dh
+	float_label.text = "%s
+%s · 만족도 %+.1f" % [label, effect, ds]
+	var good := ds > 0.0 or dh < -0.05 or dflood < -0.5
+	float_label.modulate = Color(0.55, 1.0, 0.6) if good else Color(1.0, 0.65, 0.45)
 	float_label.position = Vector3(c.x, ctrl.view.height_at(c) + 60.0, -c.y)
-	ctrl.voices.policy(label, c, dh, ds, float(pending["cost"]))
+	if water:
+		ctrl.voices.water_policy(label, c, dflood, ds, float(pending["cost"]))
+	else:
+		ctrl.voices.policy(label, c, dh, ds, float(pending["cost"]))
 	float_label.visible = true
 	float_t = FLOAT_SECONDS
-	_set_info("[b]%s 적용[/b] · 비용 %s (다음 계절 예산에서 빠짐)\n이 영역 여름 한낮 셀 기온 %+.2f °C, 주민 만족도 %+.1f점" % [
-		label, ctrl.won(float(pending["cost"])), dh, ds])
-	ctrl.message = "%s 적용: 기온 %+.1f°C · 만족도 %+.1f" % [label, dh, ds]
+	_set_info("[b]%s 적용[/b] · 비용 %s (다음 계절 예산에서 빠짐)
+이 영역 %s, 주민 만족도 %+.1f점%s" % [
+		label, ctrl.won(float(pending["cost"])), effect, ds,
+		"
+[color=#aaaaaa]침수 만족도는 강우 사건이 있는 계절을 지나야 반영됩니다.[/color]" if water else ""])
+	ctrl.message = "%s 적용: %s · 만족도 %+.1f" % [label, effect, ds]
 	pending = {}
 	confirm_box.visible = false
 	rect_node.mesh = null
@@ -263,6 +282,14 @@ func _cells_in(a: Vector2, b: Vector2) -> Array:
 			if p.x >= minf(a.x, b.x) and p.x <= maxf(a.x, b.x) and p.y >= minf(a.y, b.y) and p.y <= maxf(a.y, b.y):
 				out.append(r * size.y + c)
 	return out
+
+
+func _max_at(values: PackedFloat32Array, cells: Array) -> float:
+	var m := 0.0
+	for i in cells:
+		if i < values.size():
+			m = maxf(m, values[i])
+	return m
 
 
 func _mean_at(values: PackedFloat32Array, cells: Array) -> float:

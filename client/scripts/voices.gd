@@ -74,6 +74,14 @@ func policy(label_: String, center: Vector2, dh: float, ds: float, cost: float) 
 		push(who, "\"%s에 %s나 썼는데 체감이 없네요.\" (만족도 %+.1f)" % [label_, ctrl.won(cost), ds], "bad")
 
 
+func water_policy(label_: String, center: Vector2, dflood_cm: float, ds: float, cost: float) -> void:
+	var who := "%s 주민" % place(center)
+	if dflood_cm < -0.5:
+		push(who, "\"%s 덕분에 큰비가 와도 물이 %.0f cm 덜 찬대요.\"" % [label_, -dflood_cm], "good")
+	else:
+		push(who, "\"%s에 %s 썼는데 여긴 원래 물이 잘 안 고여요.\" (최대 수심 %+.0f cm)" % [label_, ctrl.won(cost), dflood_cm], "info")
+
+
 func tax(rate: float, ds: float) -> void:
 	if ds < -0.05:
 		push("집주인", "\"재산세가 %.2f%%라니, 부담돼요.\" (만족도 %+.1f)" % [rate * 100.0, ds], "bad")

@@ -63,6 +63,7 @@ var save_menu: CanvasLayer
 var voices: CanvasLayer
 var goals: CanvasLayer
 var info_panel: CanvasLayer
+var policy_visuals: Node3D
 var press_pos := Vector2.ZERO
 var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
 var dragging_pan := false
@@ -115,6 +116,9 @@ func _ready() -> void:
 	info_panel.name = "InfoPanel"
 	view.add_child(info_panel)
 	info_panel.setup(self)
+	policy_visuals = load("res://scripts/policy_visuals.gd").new()
+	view.add_child(policy_visuals)
+	policy_visuals.setup(self)
 	save_menu = load("res://scripts/save_menu.gd").new()
 	save_menu.name = "SaveMenu"
 	save_menu.layer = 10
@@ -786,6 +790,8 @@ func _selftest() -> void:
 	if not policy_panel.confirm_box.visible or cost <= 0.0:
 		fails.append("정책 미리 보기")
 	policy_panel.apply_pending()
+	if policy_visuals.tree_count <= 0:
+		fails.append("가로수 모양")
 	if absf(cash1 - world.cash() - cost) > 1.0 or not policy_panel.float_label.visible:
 		fails.append("정책 적용·변화 표시")
 	policy_panel._pick("pocket_park")
