@@ -355,6 +355,85 @@ impl DongneWorld {
         GString::from(r.to_json().to_string().as_str())
     }
 
+    /// 기후 시나리오 JSON(schema/climate)을 넣는다. 이후 계절 보고서에 `climate`가 붙는다. 실패하면 false.
+    #[func]
+    fn set_climate_json(&mut self, json: GString) -> bool {
+        let Some(s) = self.sim.as_mut() else {
+            return false;
+        };
+        match serde_json::from_str::<dongne_sim_core::climate::ClimateScenario>(&json.to_string())
+            .map_err(|e| e.to_string())
+            .and_then(|c| c.validate().map(|_| c))
+        {
+            Ok(c) => {
+                s.climate = Some(c);
+                true
+            }
+            Err(e) => {
+                self.error = format!("기후 시나리오: {e}");
+                false
+            }
+        }
+    }
+
+    /// 격자 크기 (행, 열). 셀 값 배열은 행 우선, 행 0 = 북쪽.
+    #[func]
+    fn grid_size(&self) -> Vector2i {
+        self.sim()
+            .map(|s| Vector2i::new(s.world.zones.rows as i32, s.world.zones.cols as i32))
+            .unwrap_or_default()
+    }
+
+    /// 그날 최고기온 `tmax_c`의 셀 기온 (°C, 폭염 격자 #39).
+    #[func]
+    fn heat_cells(&self, tmax_c: f64) -> PackedFloat32Array {
+        self.sim()
+            .map(|s| {
+                let h = dongne_sim_core::heat::heat(
+                    &s.world,
+                    tmax_c,
+                    &dongne_sim_core::heat::HeatParams::default(),
+                );
+                h.cell_c.iter().map(|&v| v as f32).collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 시간별 강수량 24개(mm/h)의 셀 최대 수심 (m, 침수 격자 #40).
+    #[func]
+    fn flood_depths(&self, rain_mm_per_h: PackedFloat32Array) -> PackedFloat32Array {
+        self.sim()
+            .map(|s| {
+                let rain: Vec<f64> = rain_mm_per_h.as_slice().iter().map(|&v| v as f64).collect();
+                let f = dongne_sim_core::flood::flood(
+                    &s.world,
+                    &rain,
+                    &dongne_sim_core::flood::FloodParams::default(),
+                );
+                f.max_depth_m.iter().map(|&v| v as f32).collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 엣지별 지금 혼잡도: 그 엣지 차선의 차량 수 ÷ 차선 용량 합 (0 = 빈 도로, 1 = 꽉 참).
+    #[func]
+    fn edge_load(&self) -> PackedFloat32Array {
+        self.sim()
+            .map(|s| {
+                let g = &s.world.road_graph;
+                let mut load = vec![(0.0f32, 0.0f32); g.edges.len()];
+                for l in &g.lanes {
+                    let e = &mut load[l.edge as usize];
+                    e.0 += s.traffic.lane_occupancy(l.id) as f32;
+                    e.1 += s.traffic.lane_capacity(l.id) as f32;
+                }
+                load.iter()
+                    .map(|&(n, c)| if c > 0.0 { (n / c).min(1.0) } else { 0.0 })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// 결정론 상태 해시 (16자리 16진수).
     #[func]
     fn state_hash(&self) -> GString {
