@@ -20,7 +20,7 @@ extends Node
 ##   --season-capture <png>   봄·여름 두 계절을 진행하고 `--layer heat|flood|congestion` 레이어와
 ##                            지표 패널을 띄운 화면을 저장 (화면 필요)
 
-enum Tool { VIEW, ROAD, REMOVE, ZONE }
+enum Tool { VIEW, ROAD, REMOVE, ZONE, POLICY }
 
 const ZONE_NAMES := ["residential", "commercial", "office", "park"]
 const ZONE_LABELS := ["주거", "상업", "업무", "공원"]
@@ -58,6 +58,8 @@ var cash_flash := 0.0
 var cash_delta := 0.0
 var season_panel: Node
 var toolbar: CanvasLayer
+var policy_panel: CanvasLayer
+var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
 var dragging_pan := false
 
 var cam_target := Vector3(0, 0, -60)
@@ -92,6 +94,10 @@ func _ready() -> void:
 	toolbar.name = "Toolbar"
 	view.add_child(toolbar)
 	toolbar.setup(self)
+	policy_panel = load("res://scripts/policy_panel.gd").new()
+	policy_panel.name = "PolicyPanel"
+	view.add_child(policy_panel)
+	policy_panel.setup(self)
 
 	var args := OS.get_cmdline_user_args()
 	if "--selftest" in args:
@@ -250,6 +256,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pan_by_drag(event.position, event.relative)
 		elif painting:
 			_paint(event.position)
+		elif policy_start != null:
+			var p = pick(event.position)
+			if p != null:
+				policy_panel.show_rect(policy_start, p)
 
 
 func _key(k: Key) -> void:
@@ -286,9 +296,13 @@ func _key(k: Key) -> void:
 			season_i = (season_i + 1) % 4
 			view.sky.set_season(view.sky.SEASON_ORDER[season_i])
 			message = "계절: " + ["봄", "여름", "가을", "겨울"][season_i]
+		KEY_P:
+			policy_panel.toggle()
 		KEY_ESCAPE:
 			road_start = null
 			marker.visible = false
+			policy_start = null
+			policy_panel.cancel()
 
 
 func _set_tool(t: Tool) -> void:
@@ -327,6 +341,11 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			dragging_pan = false
 			if painting:
 				_finish_paint()
+			if policy_start != null:
+				var end = pick(e.position)
+				if end != null and (end - policy_start).length() > 10.0:
+					policy_panel.on_rect(policy_start, end)
+				policy_start = null
 			return
 		if tool == Tool.VIEW:
 			dragging_pan = true      # 보기 도구에서는 왼쪽 끌기로 지도를 옮긴다
@@ -350,6 +369,8 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 					submit({"type": "remove_road", "edge": edge})
 				else:
 					message = "20 m 안에 도로가 없음"
+			Tool.POLICY:
+				policy_start = p
 			Tool.ZONE:
 				painting = true
 				paint_cells = {}
@@ -568,7 +589,7 @@ func _update_hud() -> void:
 	var t: float = world.time_s()
 	var day := int(t) % 86400
 	var tr: Dictionary = JSON.parse_string(world.traffic_json())
-	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기"][tool]
+	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기", "정책 영역 고르기"][tool]
 	if tool == Tool.ZONE:
 		tool_name += " (%s)" % (ZONE_LABELS[zone_i] if zone_i >= 0 else "지우기")
 	hud.text = "도구: %s\n도로 위 차량 %d대 · 오늘 도착 %d · 평균 이동 %.1f분\n%s" % [
@@ -680,6 +701,29 @@ func _selftest() -> void:
 		fails.append("차량 표시")
 
 	season_panel.selftest(fails)
+
+	# 정책 메뉴 (#82): 미리 보기 → 적용 → 예산 차감·변화 표시, 거부 대상은 확인 상자를 띄우지 않음
+	policy_panel.toggle()
+	policy_panel._pick("plant_trees")
+	if tool != Tool.POLICY:
+		fails.append("정책 도구")
+	policy_panel.on_rect(Vector2(-150, -150), Vector2(150, 150))
+	var cash1: float = world.cash()
+	var cost := float(policy_panel.pending.get("cost", 0.0))
+	if not policy_panel.confirm_box.visible or cost <= 0.0:
+		fails.append("정책 미리 보기")
+	policy_panel.apply_pending()
+	if absf(cash1 - world.cash() - cost) > 1.0 or not policy_panel.float_label.visible:
+		fails.append("정책 적용·변화 표시")
+	policy_panel._pick("pocket_park")
+	policy_panel.on_rect(Vector2(-745, -745), Vector2(-744, -744))   # 너무 작은 영역
+	if policy_panel.confirm_box.visible:
+		fails.append("정책 거부")
+	policy_panel.cancel()
+	policy_panel._tax(policy_panel.TAX_STEP * 2)
+	policy_panel._apply_tax()
+	if absf(world.tax_rate() - policy_panel.tax_rate) > 1e-9:
+		fails.append("세율 적용")
 
 	if fails.is_empty():
 		print("SELFTEST_OK roads=%d zones=%d vehicles_on_road=%d moved=%d seasons=%d day=%d" % [
@@ -808,6 +852,16 @@ func _play_capture(path: String, seconds: float) -> void:
 		submit({"type": "plant_trees", "area": {"polygon": [
 			{"x": c.x - 200, "y": c.y - 200}, {"x": c.x + 200, "y": c.y - 200},
 			{"x": c.x + 200, "y": c.y + 200}, {"x": c.x - 200, "y": c.y + 200}]}})
+	if "--demo-policy" in args:
+		# 정책 메뉴 확인용: 가로수를 고르고 카메라 중심 300 m 사각형을 끈 상태(preview) 또는 적용 직후(apply)
+		await get_tree().create_timer(maxf(seconds - 2.0, 0.5)).timeout
+		var c := Vector2(cam_target.x, -cam_target.z)
+		policy_panel.toggle()
+		policy_panel._pick(view._arg(args, "--policy-kind", "plant_trees"))
+		policy_panel.on_rect(c + Vector2(-150, -150), c + Vector2(150, 150))
+		if view._arg(args, "--demo-policy", "preview") == "apply":
+			policy_panel.apply_pending()
+		seconds = 1.5
 	if "--layer" in args:
 		var names := {"congestion": 1, "heat": 2, "flood": 3, "satisfaction": 4}
 		season_panel.refresh_satisfaction()

@@ -21,8 +21,9 @@ const HELP := """[b]조작[/b]
 · 도구: 보기 · 도로(두 번 클릭) · 삭제(도로 클릭) · 구역(끌어서 칠하기)
 · 동네 주민(실제 건물 기준)은 날마다 스스로 출퇴근·방문합니다. 구역을 칠하고 '출퇴근'을 누르면 그 구역 통행이 더해집니다
 · 계절 진행: 한 계절을 넘기고 5대 지표와 보좌관 브리핑을 봅니다 (오른쪽 패널)
-· 레이어: 교통 혼잡 → 셀 기온 → 침수 수심
-· 단축키: 1~8 도구, Space 멈춤, +/- 속도, C 출퇴근, N 계절 진행, H 레이어, L 조명, K 계절 색, F1 도움말"""
+· 정책(P): 재산세율, 가로수·포켓 공원·투수 포장 (지도에서 사각형을 끌면 비용을 먼저 보여 줍니다)
+· 레이어: 교통 혼잡 → 셀 기온 → 침수 수심 → 시민 만족도
+· 단축키: 1~8 도구, P 정책, Space 멈춤, +/- 속도, C 출퇴근, N 계절 진행, H 레이어, L 조명, K 계절 색, F1 도움말"""
 
 
 func setup(controller: Node) -> void:
@@ -58,6 +59,7 @@ func setup(controller: Node) -> void:
 	row.add_child(speed_label)
 	_button(row, "+", _on_speed.bind(1))
 	row.add_child(VSeparator.new())
+	_button(row, "정책", func(): ctrl.policy_panel.toggle()).tooltip_text = "세율·가로수·포켓 공원·투수 포장 (P)"
 	_button(row, "출퇴근", func(): ctrl.make_commute()).tooltip_text = "구역으로 출퇴근 차량 만들기 (C)"
 	layer_button = _button(row, "레이어", func(): ctrl.season_panel.set_layer((ctrl.season_panel.layer + 1) % ctrl.season_panel.LAYER_LABELS.size()))
 	layer_button.tooltip_text = "지표 레이어 바꾸기 (H)"
