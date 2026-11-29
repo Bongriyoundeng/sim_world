@@ -476,6 +476,37 @@ impl DongneWorld {
             .unwrap_or_default()
     }
 
+    /// 시민 만족도 (3단계 #79). `day`에 출발한 통행으로 통근 점수를, 시간별 강수량 24개
+    /// `rain_mm_per_h`(비어 있거나 모두 0이면 침수 없음)로 침수 점수를 매긴다.
+    /// JSON: mean·factors·trips_used·residents, cells(셀 만족도, 행 우선, 주민 없으면 -1).
+    #[func]
+    fn satisfaction(&self, day: i64, rain_mm_per_h: PackedFloat32Array) -> GString {
+        let Some(s) = self.sim() else {
+            return GString::new();
+        };
+        let rain: Vec<f64> = rain_mm_per_h.as_slice().iter().map(|&v| v as f64).collect();
+        let depths = rain.iter().any(|&r| r > 0.0).then(|| {
+            dongne_sim_core::flood::flood(
+                &s.world,
+                &rain,
+                &dongne_sim_core::flood::FloodParams::default(),
+            )
+            .max_depth_m
+        });
+        let r = s.satisfaction(
+            day.max(0) as u32,
+            depths.as_deref(),
+            &dongne_sim_core::satisfaction::SatisfactionParams::default(),
+        );
+        let mut j = r.summary_json();
+        j["cells"] = serde_json::json!(r
+            .cell_score
+            .iter()
+            .map(|&v| (v * 10.0).round() / 10.0)
+            .collect::<Vec<_>>());
+        GString::from(j.to_string().as_str())
+    }
+
     /// 예산 잔액 (원). 시작 자금 + 계절 수지 합 − 아직 반영 안 한 공사·정책 비용 (3단계 #78).
     #[func]
     fn cash(&self) -> f64 {

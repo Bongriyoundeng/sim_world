@@ -61,6 +61,8 @@ pub struct SeasonReport {
     pub budget: crate::economy::SeasonBudget,
     /// 기후 지표 (시나리오가 있을 때, #39·#40)
     pub climate: Option<crate::climate::SeasonClimate>,
+    /// 시민 만족도 (대표일 통근 + 계절 첫 강우 사건 수심, 3단계 #79)
+    pub satisfaction: crate::satisfaction::SatisfactionReport,
 }
 
 impl DayReport {
@@ -85,6 +87,7 @@ impl SeasonReport {
                 "debt_after": self.budget.debt_after, "mean_land_value": self.budget.mean_land_value,
             },
             "climate": self.climate.as_ref().map(crate::climate::SeasonClimate::to_json),
+            "satisfaction": self.satisfaction.summary_json(),
         })
     }
 }
@@ -197,7 +200,13 @@ impl Simulation {
         self.step((next - self.now_ms()) / TICK_MS);
         self.calendar.log.push(CalendarEvent::SeasonEnd { season });
 
+        let satisfaction = self.satisfaction(
+            first_day,
+            flood_events.first().map(|f| f.flood.max_depth_m.as_slice()),
+            &crate::satisfaction::SatisfactionParams::default(),
+        );
         let report = SeasonReport {
+            satisfaction,
             season,
             first_day,
             days: DAYS_PER_SEASON,
