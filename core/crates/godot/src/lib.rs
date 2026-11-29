@@ -345,6 +345,40 @@ impl DongneWorld {
         )
     }
 
+    /// 계절 진행·사건일 수요에 건물 기반 통행(#36)을 더할지 (3단계 #77, 게임은 켠다).
+    #[func]
+    fn set_building_demand(&mut self, on: bool) {
+        if let Some(s) = self.sim.as_mut() {
+            s.building_demand = on;
+        }
+    }
+
+    /// 건물 용도·연면적으로 오늘(지금 날짜 자정 기준) 하루의 출퇴근·방문 차량 통행을 만든다 (#36).
+    /// 자정에 부르는 것을 전제로 한다 (그보다 늦으면 지난 출발 통행은 지금 바로 출발한다).
+    /// 요약 JSON: 거주자·종사자·통행 수.
+    #[func]
+    fn add_building_demand(&mut self, seed: i64) -> GString {
+        let Some(s) = self.sim.as_mut() else {
+            return GString::new();
+        };
+        let day_start = s.day() as u64 * dongne_sim_core::demand::DAY_MS;
+        let r = s.add_building_demand_at(
+            &dongne_world::land_use::LandUseParams::default(),
+            &DemandParams::default(),
+            seed as u64,
+            day_start,
+        );
+        GString::from(
+            serde_json::json!({
+                "residents": r.residents, "workers": r.workers,
+                "car_commuters": r.car_commuters, "visit_trips": r.visit_trips,
+                "trips": r.trips, "buildings_used": r.buildings_used,
+            })
+            .to_string()
+            .as_str(),
+        )
+    }
+
     /// 한 계절 진행 (ADR 0007 대표일 방식). 보고서 JSON.
     #[func]
     fn run_season(&mut self, seed: i64) -> GString {

@@ -61,6 +61,9 @@ pub struct Simulation {
     pub policy_cost_pending: f64,
     /// 기후 정책 계수 (#41)
     pub policy: policy::PolicyParams,
+    /// true면 하루 수요(`add_day_demand_at`)에 건물 기반 출퇴근·방문 통행(#36)을 더한다.
+    /// 게임 클라이언트가 켠다 (3단계 #77). 기본값 false는 1·2단계 시나리오와 같은 결과를 낸다
+    pub building_demand: bool,
     /// 경제 계수 (#37). 세율은 `set_tax_rate` 명령으로 바뀐다
     pub economy: economy::EconomyParams,
 }
@@ -79,6 +82,7 @@ impl Simulation {
             climate: None,
             start_year: season::DEFAULT_START_YEAR,
             policy_cost_pending: 0.0,
+            building_demand: false,
             policy: policy::PolicyParams::default(),
             economy: economy::EconomyParams::default(),
         }
@@ -295,6 +299,24 @@ impl Simulation {
             }
         }
         report
+    }
+
+    /// 계절 대표일·사건일의 하루 수요: 칠한 구역의 출퇴근 + (`building_demand`가 켜져 있으면)
+    /// 건물 기반 출퇴근·방문 통행. 예약한 통행 수.
+    pub fn add_day_demand_at(
+        &mut self,
+        params: &DemandParams,
+        seed: u64,
+        day_start_ms: u64,
+    ) -> u32 {
+        let mut trips = self.add_commute_at(params, seed, day_start_ms).trips;
+        if self.building_demand {
+            let lp = dongne_world::land_use::LandUseParams::default();
+            trips += self
+                .add_building_demand_at(&lp, params, seed, day_start_ms)
+                .trips;
+        }
+        trips
     }
 
     /// 가장 큰 강연결 요소 안에서 무작위 출발·도착 노드로 차량 `n`대를 예약한다.
