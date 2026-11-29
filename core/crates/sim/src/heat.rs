@@ -75,6 +75,7 @@ impl HeatReport {
             "cells_over_threshold": self.cells_over_threshold,
             "exposed_residents": self.exposed_residents,
             "weighted_exposure": self.weighted_exposure, "heat_burden": self.heat_burden,
+            "hottest_cells": crate::flood::cells_json(&crate::flood::top_cells(&self.cell_c, self.cols, 5)),
         })
     }
 }

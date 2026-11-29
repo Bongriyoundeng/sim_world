@@ -6,6 +6,10 @@ license = "GPL-3.0-or-later"
 requires-python = ">=3.12"
 dependencies = []
 
+[project.optional-dependencies]
+# 보좌관 브리핑을 LLM으로 다듬을 때만 (ANTHROPIC_API_KEY 필요)
+llm = ["anthropic>=1"]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
