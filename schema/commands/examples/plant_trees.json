@@ -1,0 +1,5 @@
+{
+  "type": "plant_trees",
+  "area": { "cells": [[24, 25], [25, 25], [26, 25]] },
+  "canopy": 0.3
+}

@@ -44,6 +44,7 @@ fn world() -> World {
                 _ => 0.0,
             }),
             water: grid(&|_| 0.0),
+            permeable: grid(&|_| 0.0),
         }),
         terrain: None,
     }

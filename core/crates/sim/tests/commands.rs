@@ -104,7 +104,8 @@ fn remove_road_makes_vehicles_detour() {
             edge: Some(direct),
             new_nodes: vec![],
             cells: 0,
-            rerouted: 1
+            rerouted: 1,
+            cost: 0.0,
         }
     );
     run_to_end(&mut sim);

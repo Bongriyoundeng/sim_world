@@ -22,6 +22,8 @@ pub struct FloodParams {
     pub c_impervious: f64,
     /// 투수(잔디·나지) 유출계수 — Iowa DOT 잔디(경사 0~2%) 0.22
     pub c_pervious: f64,
+    /// 투수성 포장 유출계수 — 맞물림 투수 블록 0.30~0.50 중 위쪽 (research-log.md#climate-policy)
+    pub c_permeable: f64,
     /// 공원 구역 셀 유출계수 상한 — Iowa DOT 공원 0.21
     pub c_park: f64,
     /// 하수관 설계 강우강도 (mm/h, 가정 — 평택 2026-07 사례에 맞춤)
@@ -42,6 +44,7 @@ impl Default for FloodParams {
         Self {
             c_impervious: 0.94,
             c_pervious: 0.22,
+            c_permeable: 0.5,
             c_park: 0.21,
             sewer_design_mm_per_h: 50.0,
             road_closure_depth_m: 0.3,
@@ -69,6 +72,8 @@ pub struct FloodReport {
     /// 최대 수심이 통행 기준 이상인 셀 수
     pub cells_over_closure: u32,
     pub max_depth: f64,
+    /// 맵 위에 고인 물 부피의 하루 최댓값 (m³)
+    pub peak_volume_m3: f64,
     /// 비 총량 (mm)
     pub rain_total_mm: f64,
 }
@@ -76,7 +81,7 @@ pub struct FloodReport {
 impl FloodReport {
     pub fn summary_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "max_depth_m": self.max_depth, "cells_over_10cm": self.cells_over_10cm,
+            "max_depth_m": self.max_depth, "peak_volume_m3": self.peak_volume_m3, "cells_over_10cm": self.cells_over_10cm,
             "cells_over_closure": self.cells_over_closure, "closed_edges": self.closed_edges,
             "rain_total_mm": self.rain_total_mm,
             "peak_depth_by_hour": self.peak_depth_by_hour,
@@ -95,14 +100,15 @@ pub fn runoff_coefficients(world: &World, p: &FloodParams) -> Vec<f64> {
     let mut out = Vec::with_capacity((z.rows * z.cols) as usize);
     for r in 0..z.rows {
         for c in 0..z.cols {
-            let (imp, wat) = lc.map_or((0.0, 0.0), |l| {
+            let (imp, wat, perm) = lc.map_or((0.0, 0.0, 0.0), |l| {
                 (
                     (l.impervious.get(r, c) as f64).clamp(0.0, 1.0),
                     (l.water.get(r, c) as f64).clamp(0.0, 1.0),
+                    (l.permeable.get(r, c) as f64).clamp(0.0, 1.0),
                 )
             });
-            let open = (1.0 - imp - wat).max(0.0);
-            let mut cv = imp * p.c_impervious + wat + open * p.c_pervious;
+            let open = (1.0 - imp - wat - perm).max(0.0);
+            let mut cv = imp * p.c_impervious + wat + perm * p.c_permeable + open * p.c_pervious;
             if z.get(r, c) == Some(Zone::Park) {
                 cv = cv.min(p.c_park);
             }
@@ -123,12 +129,27 @@ fn open_fraction(world: &World) -> Vec<f64> {
     for r in 0..z.rows {
         for c in 0..z.cols {
             let mut o = lc.map_or(1.0, |l| {
-                (1.0 - l.impervious.get(r, c) as f64 - l.water.get(r, c) as f64).clamp(0.0, 1.0)
+                (1.0 - (l.impervious.get(r, c) + l.water.get(r, c) + l.permeable.get(r, c)) as f64)
+                    .clamp(0.0, 1.0)
             });
             if z.get(r, c) == Some(Zone::Park) {
                 o = o.max(0.9);
             }
             out.push(o);
+        }
+    }
+    out
+}
+
+/// 차량 도로(없앤 도로 제외)가 지나는 셀인지 (셀 번호 순 격자).
+pub fn vehicle_road_cells(world: &World) -> Vec<bool> {
+    let z = &world.zones;
+    let mut out = vec![false; (z.rows * z.cols) as usize];
+    for (e, cells) in world.road_graph.edges.iter().zip(edge_cells(world)) {
+        if !e.removed && is_vehicle_road(&e.highway) {
+            for i in cells {
+                out[i as usize] = true;
+            }
         }
     }
     out
@@ -184,14 +205,7 @@ pub fn flood(world: &World, rain_mm_per_h: &[f64], p: &FloodParams) -> FloodRepo
     let open = open_fraction(world);
     let ecells = edge_cells(world);
     // 하수관이 닿는 셀: 차량 도로가 지나는 셀과 그 3×3 이웃
-    let mut road_cell = vec![false; n];
-    for (e, cells) in world.road_graph.edges.iter().zip(&ecells) {
-        if !e.removed && is_vehicle_road(&e.highway) {
-            for &i in cells {
-                road_cell[i as usize] = true;
-            }
-        }
-    }
+    let road_cell = vehicle_road_cells(world);
     let mut served = vec![false; n];
     for r in 0..rows {
         for c in 0..cols {
@@ -232,6 +246,8 @@ pub fn flood(world: &World, rain_mm_per_h: &[f64], p: &FloodParams) -> FloodRepo
             for i in 0..n {
                 hour_max[i] = hour_max[i].max(depth[i]);
             }
+            let vol = depth.iter().sum::<f64>() * zm.resolution_m * zm.resolution_m;
+            rep.peak_volume_m3 = rep.peak_volume_m3.max(vol);
         }
         let mut closed = Vec::new();
         for (e, cells) in world.road_graph.edges.iter().zip(&ecells) {

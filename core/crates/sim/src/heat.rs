@@ -92,9 +92,10 @@ pub fn heat(world: &World, tmax_c: f64, p: &HeatParams) -> HeatReport {
     for r in 0..rows {
         for c in 0..cols {
             let i = (r * cols + c) as usize;
+            // 투수성 포장도 열섬에는 포장으로 셈 (냉각 효과를 과장하지 않게, research-log.md#climate-policy)
             let (imp, can, wat) = lc.map_or((0.0, 0.0, 0.0), |l| {
                 (
-                    l.impervious.get(r, c) as f64,
+                    (l.impervious.get(r, c) + l.permeable.get(r, c)) as f64,
                     l.canopy.get(r, c) as f64,
                     l.water.get(r, c) as f64,
                 )

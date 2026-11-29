@@ -31,3 +31,7 @@ evidence: research-log.md#heat-trees       # 근거 링크 필수
 ```
 
 `evidence`가 없는 정책은 PR에서 받지 않습니다.
+
+## 2단계 기후 정책 (구현됨, #41)
+
+가로수(`plant_trees`), 포켓 공원(`pocket_park`), 투수성 포장(`permeable_paving`)은 명령으로 구현되어 있고, 카드는 [schema/policies/climate.json](../../schema/policies/climate.json)에 JSON으로 있습니다(이 문서의 YAML 형식과 같은 항목). 비용 계수는 대부분 가정이며 근거는 [climate-policy](research-log.md#climate-policy)에 있습니다. 빗물 저류조·하수관 증설·무더위 쉼터 등 나머지 기후 정책은 아직 없습니다.

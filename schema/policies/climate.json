@@ -1,0 +1,63 @@
+{
+  "format_version": 0,
+  "cards": [
+    {
+      "id": "street-trees",
+      "name": "가로수 심기",
+      "command": "plant_trees",
+      "targets": "road_cells",
+      "cost": {
+        "install": "셀당 7.5그루 × 50만 원 × (늘린 수관 ÷ 0.3)",
+        "upkeep_per_year": null,
+        "assumed": true
+      },
+      "effects": [
+        { "model": "heat", "param": "canopy", "change": 0.3, "note": "수관 100%당 −1.5 °C (climate.md)" }
+      ],
+      "side_effects": [
+        "공사 기간 보도 폭 축소 (아직 계산하지 않음)",
+        "나무가 자라는 시간은 아직 반영하지 않음 (심은 계절부터 효과)"
+      ],
+      "evidence": "docs/design/research-log.md#climate-policy"
+    },
+    {
+      "id": "pocket-park",
+      "name": "포켓 공원",
+      "command": "pocket_park",
+      "targets": "cells_without_roads",
+      "cost": {
+        "install": "(셀 토지가치 + 조성비 20만 원/㎡) × 900 ㎡",
+        "upkeep_per_year": null,
+        "assumed": true
+      },
+      "effects": [
+        { "model": "heat", "param": "park_zone", "change": 1, "note": "공원 구역 −1.0 °C (climate.md)" },
+        { "model": "flood", "param": "impervious", "change": "min(지금, 0.08)", "note": "Iowa DOT 공원 불투수 8%, 유출계수 0.21" },
+        { "model": "economy", "param": "park_zone", "change": 1, "note": "공원 셀 토지가치 +20% (가정)" }
+      ],
+      "side_effects": [
+        "땅을 사야 함 (그 셀의 건물·주거는 아직 그대로 남음 — 인구 모델 연결 과제)"
+      ],
+      "evidence": "docs/design/research-log.md#climate-policy"
+    },
+    {
+      "id": "permeable-paving",
+      "name": "투수성 포장",
+      "command": "permeable_paving",
+      "targets": "road_cells",
+      "cost": {
+        "install": "바꾼 포장 면적 × 10만 원/㎡",
+        "upkeep_per_year": null,
+        "assumed": true
+      },
+      "effects": [
+        { "model": "flood", "param": "permeable", "change": "불투수의 0.5를 투수성 포장으로", "note": "유출계수 0.94 → 0.5" }
+      ],
+      "side_effects": [
+        "공사 중 차선 축소 (아직 계산하지 않음)",
+        "열섬에는 포장으로 셈 (냉각 효과 없음)"
+      ],
+      "evidence": "docs/design/research-log.md#climate-policy"
+    }
+  ]
+}
