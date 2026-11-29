@@ -83,6 +83,12 @@
 - 쓰인 곳: `core/crates/sim/src/traffic.rs`의 `SATURATION_HEADWAY_MS`(2초), `SIGNAL_CYCLE_MS`(60초), `LOST_TIME_PER_PHASE_MS`(4초).
 - **가정**: 신호 위치 규칙(간선끼리 만나는 3갈래 이상 교차로) — OSM 평택역 범위에 `highway=traffic_signals`·`crossing=traffic_signals` 노드가 0개(2026-11-28 Overpass 확인)라 실제 위치를 쓸 수 없음. 최소 녹색 10초, 교차로별 신호 어긋남(노드 번호 × 7.919초), 교착 해소 60·300초, 국내 기준(도로용량편람) 값 확인은 조사 과제.
 
+<a id="signal-join"></a>
+**가까운 신호 교차로 묶기 (#50)** — SUMO netconvert 문서 [netconvert](https://sumo.dlr.de/docs/netconvert.html) 옵션 표 (2026-11-29 확인)
+- `--tls.join`: "Tries to cluster tls-controlled nodes" (기본 false), `--tls.join-dist`: 신호를 묶는 최대 거리, 기본값 20(단위는 페이지에 없으나 SUMO 좌표는 m), `--tls.uncontrolled-within`: 묶인 신호 안에 완전히 들어간 엣지는 제어하지 않음.
+- 쓰인 곳: `core/crates/sim/src/traffic.rs`의 `TLS_JOIN_DIST_M`(20 m). 신호가 있는 두 노드를 잇는 20 m 미만 arc는 끝 노드 신호 현시에서 뺌. 신호 주기·녹색 비율을 하나로 합치지는 않음(**가정**: 각 노드 신호는 그대로, 내부 연결로만 항상 통과).
+- 조사 결과: [balance.md](balance.md) "통복로 차단 정체 조사".
+
 <a id="phase2-data"></a>
 **2단계 인구·건물·지가 자료 (이슈 #35에서 다시 확인, 2026-11-28)** — 결정은 [ADR 0008](../adr/0008-phase2-data-sources.md)
 - 공공데이터포털 [15097972](https://www.data.go.kr/data/15097972/fileData.do) 행정안전부 지역별(행정동) 성별 연령별 주민등록 인구수: CSV, 월간, 열은 행정기관코드·기준연월·시도·시군구·읍면동·계·남·여·연령별(0~110세 이상). 세대 수는 없음. 이용허락범위 제한 없음.
