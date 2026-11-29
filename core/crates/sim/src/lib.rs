@@ -7,6 +7,7 @@ use dongne_world::road_graph::is_vehicle_road;
 use dongne_world::World;
 
 pub mod building_demand;
+pub mod carbon;
 pub mod climate;
 pub mod demand;
 pub mod economy;

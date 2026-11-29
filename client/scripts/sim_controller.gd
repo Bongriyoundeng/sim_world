@@ -545,8 +545,8 @@ func _make_hud() -> void:
 	top_bar.fit_content = true
 	top_bar.scroll_active = false
 	top_bar.autowrap_mode = TextServer.AUTOWRAP_OFF
-	top_bar.add_theme_font_size_override("normal_font_size", 19)
-	top_bar.add_theme_font_size_override("bold_font_size", 19)
+	top_bar.add_theme_font_size_override("normal_font_size", 17)
+	top_bar.add_theme_font_size_override("bold_font_size", 17)
 	bar.add_child(top_bar)
 	var panel := PanelContainer.new()
 	panel.position = Vector2(12, 50)
@@ -609,9 +609,13 @@ func top_bar_text(day_s: int) -> String:
 		var m := float(sat["mean"])
 		var col := "#7dff8a" if m >= 70.0 else ("#ffd35a" if m >= 50.0 else "#ff7a6a")
 		sat_txt = "[color=%s]%.0f점[/color]" % [col, m]
-	return "[b]%s  %02d:%02d[/b]  %s    인구 [b]%s[/b]    일자리 %s    예산 %s    만족도 %s    탄소 [color=#aaaaaa]준비 중[/color]" % [
+	var co2_txt := "[color=#aaaaaa]—[/color]"
+	var cb: Dictionary = season_panel.carbon if season_panel else {}
+	if not cb.is_empty():
+		co2_txt = "%s t/일 [color=#bbbbbb](교통 %.1f t)[/color]" % [thousands(int(round(float(cb["total_t"])))), float(cb["traffic_t"])]
+	return "[b]%s  %02d:%02d[/b]  %s    인구 [b]%s[/b]    일자리 %s    예산 %s    만족도 %s    탄소 %s" % [
 		date, day_s / 3600, (day_s % 3600) / 60, spd, pop,
-		thousands(int(city.get("workers", 0))) if living else "—", cash_txt, sat_txt]
+		thousands(int(city.get("workers", 0))) if living else "—", cash_txt, sat_txt, co2_txt]
 
 
 ## 원 → "12.3억 원" (1억 미만은 "3,400만 원").

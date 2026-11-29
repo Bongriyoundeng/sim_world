@@ -30,6 +30,7 @@ var reports: Array = []       # 지금까지의 계절 보고서
 var panel_label: RichTextLabel
 var season_button: Button
 var sat := {}                 # 지금 시민 만족도 (3단계 #79): mean·factors·cells
+var carbon := {}              # 오늘 탄소 배출 추정 (3단계 #80): traffic_t·building_t·total_t·vehicle_km
 var sat_t := 0.0
 
 
@@ -144,6 +145,17 @@ func refresh_satisfaction() -> void:
 		sat = r
 		if layer == Layer.SATISFACTION:
 			_build_layer()
+	var cb = JSON.parse_string(world.carbon_json(d))
+	if cb is Dictionary and float(cb["vehicle_km"]) == 0.0 and not reports.is_empty():
+		# 계절 진행 직후(오늘 아직 통행 없음)는 직전 계절 대표일 값
+		var rc: Dictionary = reports[-1].get("carbon", {})
+		var days := float(reports[-1]["days"])
+		if not rc.is_empty():
+			cb = {}
+			for k in rc:
+				cb[k] = float(rc[k]) / days
+	if cb is Dictionary:
+		carbon = cb
 
 
 ## 만족도 0~100: 50 이하 빨강 → 65 노랑 → 80 이상 초록.
@@ -322,7 +334,16 @@ func _refresh_panel() -> void:
 	else:
 		t += "\n시민 만족도  [color=#aaaaaa]아직 계산하지 않음[/color]"
 	t += "\n기후 안전  " + _climate_line(r)
-	t += "\n탄소 배출  [color=#aaaaaa]2단계 이후[/color]"
+	var cb: Dictionary = r.get("carbon", {})
+	if not cb.is_empty():
+		var cd := ""
+		if prev != null and prev.has("carbon"):
+			var dt: float = float(cb["traffic_t"]) - float(prev["carbon"]["traffic_t"])
+			cd = " (교통 직전과 같음)" if absf(dt) < 0.5 else " (교통 %+.0f t)" % dt
+		t += "\n탄소 배출  계절 %s t · 교통 %s t%s" % [
+			ctrl.thousands(int(round(float(cb["total_t"])))), ctrl.thousands(int(round(float(cb["traffic_t"])))), cd]
+	else:
+		t += "\n탄소 배출  [color=#aaaaaa]아직 계산하지 않음[/color]"
 	t += "\n\n[b]보좌관 브리핑[/b]"
 	for line in briefing_lines(r, prev):
 		t += "\n· " + line
@@ -423,6 +444,8 @@ func selftest(fails: Array) -> void:
 		fails.append("지표 패널·브리핑")
 	if "만족도" not in panel_text() or not summer.has("satisfaction"):
 		fails.append("만족도 지표")
+	if "탄소 배출  계절" not in panel_text() or carbon.is_empty():
+		fails.append("탄소 지표")
 	set_layer(Layer.SATISFACTION)
 	if layer_node == null or sat.is_empty():
 		fails.append("만족도 레이어")
