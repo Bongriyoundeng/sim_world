@@ -147,7 +147,9 @@ fn budget_responds_to_tax_rate_and_roads() {
     let cap = (0.05 + 0.002) / (0.05 + 0.004);
     assert!((double.mean_land_value / base.mean_land_value - cap).abs() < 1e-9);
     assert!((double.property_tax / base.property_tax - 2.0 * cap).abs() < 1e-9);
-    assert!(double.property_tax > base.property_tax && double.mean_land_value < base.mean_land_value);
+    assert!(
+        double.property_tax > base.property_tax && double.mean_land_value < base.mean_land_value
+    );
     // 정책 비용이 세수보다 크면 적자가 부채로 쌓인다
     let costly = season_budget(&w, &p, base.property_tax * 10.0, 100.0);
     assert!(costly.balance < 0.0 && costly.debt_after > 100.0);
