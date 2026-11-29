@@ -47,6 +47,8 @@ fn world(levels: f64) -> World {
         road_graph: RoadGraph::from_geojson(&json, 600.0, 600.0).unwrap(),
         zones: ZoneMap::new(600.0, 600.0, 30.0),
         manifest,
+        landcover: None,
+        terrain: None,
         buildings: vec![
             square(1, "apartments", -290.0, 10.0, 30.0, levels),
             square(2, "office", 260.0, 10.0, 30.0, 10.0),

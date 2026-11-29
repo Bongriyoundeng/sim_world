@@ -7,9 +7,11 @@ use dongne_world::road_graph::is_vehicle_road;
 use dongne_world::World;
 
 pub mod building_demand;
+pub mod climate;
 pub mod demand;
 pub mod economy;
 pub mod hash;
+pub mod heat;
 pub mod season;
 pub mod snapshot;
 pub mod traffic;
@@ -47,6 +49,10 @@ pub struct Simulation {
     pub outcomes: Vec<CommandOutcome>,
     /// 하루·계절 경계 기록 (ADR 0007). 2단계 모델은 이 경계에서 갱신된다.
     pub calendar: season::Calendar,
+    /// 기후 시나리오 (#38). 있으면 계절 경계에서 폭염·침수 지표를 계산한다
+    pub climate: Option<climate::ClimateScenario>,
+    /// 0번 계절(봄)의 연도
+    pub start_year: u32,
 }
 
 impl Simulation {
@@ -60,6 +66,8 @@ impl Simulation {
             next_command: 0,
             outcomes: Vec::new(),
             calendar: season::Calendar::default(),
+            climate: None,
+            start_year: season::DEFAULT_START_YEAR,
         }
     }
 
