@@ -25,6 +25,31 @@ pub struct LandCover {
     pub impervious: Grid<f32>,
     pub canopy: Grid<f32>,
     pub water: Grid<f32>,
+    /// 투수성 포장 비율 (정책 #41로만 생김, 파일에는 없음). 불투수와 겹치지 않는다
+    pub permeable: Grid<f32>,
+}
+
+impl LandCover {
+    /// 모든 비율이 0인 rows × cols 토지 피복.
+    pub fn empty(rows: u32, cols: u32) -> Self {
+        let g = || Grid {
+            rows,
+            cols,
+            values: vec![0.0; (rows * cols) as usize],
+        };
+        Self {
+            impervious: g(),
+            canopy: g(),
+            water: g(),
+            permeable: g(),
+        }
+    }
+}
+
+impl<T: Copy> Grid<T> {
+    pub fn set(&mut self, row: u32, col: u32, v: T) {
+        self.values[(row * self.cols + col) as usize] = v;
+    }
 }
 
 fn decode(path: &Path) -> Result<(png::OutputInfo, Vec<u8>), String> {
@@ -64,6 +89,11 @@ pub fn load_landcover(path: &Path, scale: f64) -> Result<LandCover, String> {
         impervious: ch(0),
         canopy: ch(1),
         water: ch(2),
+        permeable: Grid {
+            rows: info.height,
+            cols: info.width,
+            values: vec![0.0; n],
+        },
     })
 }
 

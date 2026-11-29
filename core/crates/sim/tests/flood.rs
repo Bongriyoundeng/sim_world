@@ -60,6 +60,7 @@ fn bowl(impervious: f32) -> World {
         landcover: Some(LandCover {
             impervious: grid(impervious),
             canopy: grid(0.0),
+            permeable: grid(0.0),
             water: grid(0.0),
         }),
         zones,

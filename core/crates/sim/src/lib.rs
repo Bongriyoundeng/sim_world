@@ -13,6 +13,7 @@ pub mod economy;
 pub mod flood;
 pub mod hash;
 pub mod heat;
+pub mod policy;
 pub mod season;
 pub mod snapshot;
 pub mod traffic;
@@ -54,6 +55,10 @@ pub struct Simulation {
     pub climate: Option<climate::ClimateScenario>,
     /// 0번 계절(봄)의 연도
     pub start_year: u32,
+    /// 아직 예산에 반영하지 않은 정책 비용 (원). 다음 계절 예산에서 빠진다
+    pub policy_cost_pending: f64,
+    /// 기후 정책 계수 (#41)
+    pub policy: policy::PolicyParams,
 }
 
 impl Simulation {
@@ -69,6 +74,8 @@ impl Simulation {
             calendar: season::Calendar::default(),
             climate: None,
             start_year: season::DEFAULT_START_YEAR,
+            policy_cost_pending: 0.0,
+            policy: policy::PolicyParams::default(),
         }
     }
 
@@ -149,6 +156,7 @@ impl Simulation {
                     new_nodes,
                     cells: 0,
                     rerouted,
+                    cost: 0.0,
                 })
             }
             Command::RemoveRoad { edge } => {
@@ -162,7 +170,22 @@ impl Simulation {
                     new_nodes: Vec::new(),
                     cells: 0,
                     rerouted,
+                    cost: 0.0,
                 })
+            }
+            Command::PlantTrees { area, canopy } => {
+                let (cells, cost) =
+                    policy::plant_trees(&mut self.world, area, *canopy, &self.policy)?;
+                Ok(self.policy_applied(cells, cost))
+            }
+            Command::PocketPark { area } => {
+                let (cells, cost) = policy::pocket_park(&mut self.world, area, &self.policy)?;
+                Ok(self.policy_applied(cells, cost))
+            }
+            Command::PermeablePaving { area, share } => {
+                let (cells, cost) =
+                    policy::permeable_paving(&mut self.world, area, *share, &self.policy)?;
+                Ok(self.policy_applied(cells, cost))
             }
             Command::SetZone { area, zone } => {
                 let cells = self.world.zones.resolve(area)?;
@@ -172,8 +195,20 @@ impl Simulation {
                     new_nodes: Vec::new(),
                     cells: cells.len() as u32,
                     rerouted: 0,
+                    cost: 0.0,
                 })
             }
+        }
+    }
+
+    fn policy_applied(&mut self, cells: u32, cost: f64) -> CommandResult {
+        self.policy_cost_pending += cost;
+        CommandResult::Applied {
+            edge: None,
+            new_nodes: Vec::new(),
+            cells,
+            rerouted: 0,
+            cost,
         }
     }
 
