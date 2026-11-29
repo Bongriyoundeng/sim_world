@@ -11,7 +11,7 @@ use dongne_world::{World, Zone};
 use crate::economy::{land_values, EconomyParams};
 use crate::flood::vehicle_road_cells;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PolicyParams {
     /// 가로수 한 번에 늘리는 셀 수관 비율 (정책 카드 예시 +0.3, 가정)
     pub tree_canopy: f64,

@@ -11,7 +11,7 @@ use crate::{Simulation, TICK_MS};
 use dongne_world::World;
 
 /// 계절 기후 결과.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SeasonClimate {
     pub year: u32,
     /// 0 봄, 1 여름, 2 가을, 3 겨울
@@ -26,7 +26,7 @@ pub struct SeasonClimate {
     pub flood_events: Vec<FloodEvent>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct FloodEvent {
     pub name: String,
     pub flood: FloodReport,

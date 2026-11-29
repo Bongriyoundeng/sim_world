@@ -17,6 +17,7 @@ pub mod heat;
 pub mod inspect;
 pub mod policy;
 pub mod satisfaction;
+pub mod save;
 pub mod season;
 pub mod snapshot;
 pub mod traffic;

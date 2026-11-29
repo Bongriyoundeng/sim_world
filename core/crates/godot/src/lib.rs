@@ -535,6 +535,29 @@ impl DongneWorld {
         GString::from(j.to_string().as_str())
     }
 
+    /// 지금 상태를 저장용 바이트로 (3단계 #94, 압축된 스냅샷).
+    #[func]
+    fn save_bytes(&self) -> PackedByteArray {
+        self.sim()
+            .map(|s| PackedByteArray::from(s.save_bytes().as_slice()))
+            .unwrap_or_default()
+    }
+
+    /// 같은 맵을 읽은 상태에 저장 바이트를 덮어쓴다. 실패하면 false, 이유는 `last_error()`.
+    #[func]
+    fn load_bytes(&mut self, bytes: PackedByteArray) -> bool {
+        let Some(s) = self.sim.as_mut() else {
+            return false;
+        };
+        match s.load_bytes(bytes.as_slice()) {
+            Ok(()) => true,
+            Err(e) => {
+                self.error = e;
+                false
+            }
+        }
+    }
+
     /// 토지 피복 셀 값 (행 우선, 행 0 = 북쪽): `kind` = "canopy"·"permeable"·"impervious"·"water".
     /// 정책 표시(3단계 #83)에 쓴다. 토지 피복이 없으면 빈 배열.
     #[func]
