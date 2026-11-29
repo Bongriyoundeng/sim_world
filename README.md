@@ -24,6 +24,17 @@
 
 ## 실행해 보기
 
+필요한 것: [Godot 4.3 이상](https://godotengine.org)(Windows는 `winget install GodotEngine.GodotEngine`), [Rust](https://rustup.rs), Python 3. 저장소 루트에서 한 줄이면 애드온 빌드 → 리소스 가져오기 → 게임 창까지 엽니다.
+
+```sh
+python tools/run_game.py              # 게임 창 (처음에는 빌드에 몇 분)
+python tools/run_game.py --selftest   # 화면 없이 확인 → SELFTEST_OK
+```
+
+게임 안에서: 4~7 + 끌기로 구역(주거·상업·업무·공원)을 칠하고 `C`로 출퇴근 차량을 만든 뒤, `N`(또는 오른쪽 "계절 진행")으로 계절을 넘기면 5대 지표와 보좌관 브리핑이 나옵니다. `H`로 혼잡·셀 기온·침수 레이어를 바꿔 봅니다. 전체 조작법은 [client/README.md](client/README.md).
+
+직접 단계별로 하려면:
+
 ```sh
 cd core && cargo test                                   # 코어 테스트 (Rust)
 python tools/build_godot_addon.py                       # Godot 확장 빌드

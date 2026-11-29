@@ -7,6 +7,8 @@
 
 ## 실행
 
+한 번에: `python tools/run_game.py` (아래 첫 세 줄을 대신 해 줌).
+
 ```sh
 python tools/build_godot_addon.py                 # core/crates/godot 빌드 → addons/dongne_core/bin/
 godot --path client --import --headless           # 처음 한 번 (리소스 가져오기)
