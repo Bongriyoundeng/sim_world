@@ -535,6 +535,25 @@ impl DongneWorld {
         GString::from(j.to_string().as_str())
     }
 
+    /// 토지 피복 셀 값 (행 우선, 행 0 = 북쪽): `kind` = "canopy"·"permeable"·"impervious"·"water".
+    /// 정책 표시(3단계 #83)에 쓴다. 토지 피복이 없으면 빈 배열.
+    #[func]
+    fn landcover_cells(&self, kind: GString) -> PackedFloat32Array {
+        self.sim()
+            .and_then(|s| s.world.landcover.as_ref())
+            .map(|l| {
+                let g = match kind.to_string().as_str() {
+                    "canopy" => &l.canopy,
+                    "permeable" => &l.permeable,
+                    "impervious" => &l.impervious,
+                    "water" => &l.water,
+                    _ => return PackedFloat32Array::new(),
+                };
+                g.values.iter().copied().collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// 좌표의 건물 번호 (바닥 안, 없으면 `max_m` 안 가장 가까운 무게중심). 없으면 -1 (3단계 #86).
     #[func]
     fn building_at(&self, p: Vector2, max_m: f64) -> i64 {

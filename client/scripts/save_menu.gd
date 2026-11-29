@@ -256,6 +256,7 @@ func replay(d: Dictionary) -> bool:
 	_step_to(int(d["tick"]))
 	ctrl.after_jump()
 	ctrl.season_panel.refresh_satisfaction()
+	ctrl.policy_visuals.rebuild()
 	replaying = false
 	return world.state_hash() == String(d.get("state_hash", ""))
 
