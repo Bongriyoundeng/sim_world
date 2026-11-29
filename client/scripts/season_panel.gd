@@ -83,6 +83,8 @@ func set_layer(l: int) -> void:
 # ── 계절 진행 ─────────────────────────────────────────
 
 func run_season() -> Dictionary:
+	if ctrl.save_menu:
+		ctrl.save_menu.log_action({"a": "season"})
 	var r = JSON.parse_string(world.run_season(2026))
 	if not r is Dictionary:
 		ctrl.message = "계절 진행 실패"

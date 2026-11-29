@@ -23,6 +23,8 @@ godot --path client -- --uitest shots/           # 창을 띄워 키·마우스 
 godot --path client -- --demo frames/            # 출퇴근 장면을 돌리며 프레임 PNG 저장
 godot --path client -- --season-capture s.png --layer heat   # 봄·여름 진행 후 지표 레이어(heat·flood·congestion)와 패널 캡처
 godot --path client -- --play-capture p.png --start-hour 7.8 --play-seconds 8 --cam -150,100,450 [--layer satisfaction] [--demo-trees] [--demo-road] [--demo-policy preview|apply]   # 보통 게임처럼 재생한 뒤 실제 화면 캡처 (3단계 완료 기준)
+godot --path client -- --savetest                  # 저장 → 장면 다시 열기 → 재생 → 상태 해시 비교 → "SAVETEST_OK"
+godot --path client -- --load slot1 --quit-after-replay   # 저장 슬롯을 불러와 재생만 확인
 godot --path client -- --empty                    # 주민 통행 없이 빈 동네로 시작 (1·2단계 방식)
 ```
 
@@ -32,6 +34,7 @@ godot --path client -- --empty                    # 주민 통행 없이 빈 동
 - **시민 만족도**(3단계 #79): 주민이 사는 셀마다 통근·녹지·더위·침수·세금 점수의 가중 합(0~100). 정보 막대와 5대 지표에 동네 평균, `H` 레이어 "시민 만족도"에 셀 색(빨강 50점 이하 → 초록 80점 이상). 2초마다 다시 계산합니다. 근거·가정: [research-log.md](../docs/design/research-log.md#satisfaction)
 - **탄소 배출**(3단계 #80, 정보용): 정보 막대에 오늘 배출(t/일, 교통 몫), 5대 지표에 계절 배출. 교통 = 차량·km × 배출계수, 건물 = 연면적 × 에너지 원단위 × 배출계수 (가정, [research-log.md](../docs/design/research-log.md#carbon))
 - **정책 메뉴**(3단계 #82, `P` 또는 도구 막대 "정책"): 재산세율 −/+와 "세율 적용"(계절 세수 변화 미리 보기), 가로수·포켓 공원·투수 포장은 버튼을 누르고 지도에서 사각형을 끌면 바뀔 셀 수·비용·적용 후 예산을 먼저 보여 줍니다(코어 `preview`, 실제 적용과 같은 계산). "적용"하면 그 영역 위에 여름 한낮 셀 기온과 주민 만족도 변화가 6초 동안 뜹니다(#83 일부). `scripts/policy_panel.gd`
+- **메뉴·저장**(3단계 #84, `scripts/save_menu.gd`): 시작하면 시작 메뉴(새 게임·이어하기·종료), 게임 중 `Esc`(하던 도구가 없을 때)로 일시정지 메뉴(계속·저장·불러오기·새 게임·종료). 저장은 플레이어가 한 일(명령·계절 진행 등)을 틱과 함께 기록하고, 불러오기는 새 동네에서 그대로 다시 해 상태 해시로 같은지 확인합니다. 파일: `%APPDATA%/Godot/app_userdata/sim_world/saves/slot1.json`. 지금은 지나간 날을 모두 다시 돌려서, 계절 한 번 진행한 저장을 불러오는 데 약 30초 걸립니다.
 - **살아 있는 동네**(3단계 #77): 게임을 켜면 06:30부터 60배속으로 시작하고, 실제 건물(용도·연면적)에서 추정한 주민·종사자(평택역 원도심 약 2만 9천 명, 일자리 약 8,700개, 하루 차량 통행 약 4만 건 — 모두 가정값 기반 추정, [research-log.md](../docs/design/research-log.md#land-use))가 날마다 출퇴근·방문합니다. 자정을 넘기면 다음 날 통행을 자동으로 예약하고, 계절 진행도 이 통행을 씁니다. `--start-hour 8`로 시작 시각을 바꿉니다.
 
 | 키·마우스 | 동작 |
