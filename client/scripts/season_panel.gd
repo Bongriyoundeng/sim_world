@@ -164,6 +164,8 @@ func refresh_satisfaction() -> void:
 		carbon = cb
 	if ctrl.goals and not ctrl.goals.goals.is_empty():
 		ctrl.goals.render()
+	if ctrl.info_panel and ctrl.info_panel.selected >= 0:
+		ctrl.info_panel.refresh()
 
 
 ## 만족도 0~100: 50 이하 빨강 → 65 노랑 → 80 이상 초록.

@@ -62,6 +62,8 @@ var policy_panel: CanvasLayer
 var save_menu: CanvasLayer
 var voices: CanvasLayer
 var goals: CanvasLayer
+var info_panel: CanvasLayer
+var press_pos := Vector2.ZERO
 var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
 var dragging_pan := false
 
@@ -109,6 +111,10 @@ func _ready() -> void:
 	goals.name = "Goals"
 	view.add_child(goals)
 	goals.setup(self)
+	info_panel = load("res://scripts/info_panel.gd").new()
+	info_panel.name = "InfoPanel"
+	view.add_child(info_panel)
+	info_panel.setup(self)
 	save_menu = load("res://scripts/save_menu.gd").new()
 	save_menu.name = "SaveMenu"
 	save_menu.layer = 10
@@ -351,7 +357,8 @@ func _key(k: Key) -> void:
 			policy_panel.toggle()
 		KEY_ESCAPE:
 			# 하던 일이 있으면 그것만 취소하고, 없으면 일시정지 메뉴
-			if road_start != null or policy_start != null or tool == Tool.POLICY or not policy_panel.pending.is_empty():
+			if road_start != null or policy_start != null or tool == Tool.POLICY or not policy_panel.pending.is_empty() or info_panel.selected >= 0:
+				info_panel.clear()
 				road_start = null
 				marker.visible = false
 				policy_start = null
@@ -394,6 +401,10 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 		dragging_pan = false
 	elif e.button_index == MOUSE_BUTTON_LEFT:
 		if not e.pressed:
+			if dragging_pan and tool == Tool.VIEW and (e.position - press_pos).length() < 6.0:
+				var bp = pick(e.position)   # 끌지 않고 클릭: 건물 정보 (#86)
+				if bp != null:
+					info_panel.select_at(bp)
 			dragging_pan = false
 			if painting:
 				_finish_paint()
@@ -404,6 +415,7 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 				policy_start = null
 			return
 		if tool == Tool.VIEW:
+			press_pos = e.position
 			dragging_pan = true      # 보기 도구에서는 왼쪽 끌기로 지도를 옮긴다
 			return
 		var p = pick(e.position)
@@ -783,6 +795,12 @@ func _selftest() -> void:
 	policy_panel.cancel()
 	if voices.items.size() < 2:
 		fails.append("시민 목소리")
+	# 건물 정보 창 (#86): 가운데 근처 건물을 골라 정보와 윤곽선
+	if not info_panel.select_at(Vector2(0, 0)) and not info_panel.select_at(Vector2(-100, 100)):
+		fails.append("건물 고르기")
+	elif info_panel.outline.mesh == null or not info_panel.panel.visible or "주민" not in info_panel.text.text:
+		fails.append("건물 정보 창")
+	info_panel.clear()
 	# 계절 목표 (#85): 목표 두 개, 달성한 보고서로 판정하면 보상이 예산에 들어감
 	if goals.goals.size() != 2:
 		fails.append("계절 목표")
@@ -892,6 +910,24 @@ func _uitest(dir: String) -> void:
 	_key_event(KEY_1, false)
 	if tool != Tool.VIEW:
 		fails.append("숫자 단축키")
+	# 5) 보기 도구에서 끌지 않고 클릭 → 건물 정보 창 (#86)
+	var bi: int = world.building_at(Vector2(-300, 200), 300.0)
+	var fp: PackedVector2Array = world.building_footprint(bi)
+	var bc := Vector2.ZERO
+	for q in fp:
+		bc += q / fp.size()
+	var sp: Vector2 = view.cam.unproject_position(Vector3(bc.x, view.height_at(bc), -bc.y))
+	for pressed in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = pressed
+		ev.position = sp
+		Input.parse_input_event(ev)
+		await get_tree().process_frame
+	if info_panel.selected < 0 or not info_panel.panel.visible:
+		fails.append("건물 클릭 (building %d at %s)" % [bi, sp])
+	await _shot(dir, "5_building_info")
+	info_panel.clear()
 	toolbar.toggle_help()
 	season_panel.run_season()
 	season_panel.set_layer(2)
@@ -971,6 +1007,12 @@ func _play_capture(path: String, seconds: float) -> void:
 		submit({"type": "plant_trees", "area": {"polygon": [
 			{"x": c.x - 200, "y": c.y - 200}, {"x": c.x + 200, "y": c.y - 200},
 			{"x": c.x + 200, "y": c.y + 200}, {"x": c.x - 200, "y": c.y + 200}]}})
+	if "--inspect" in args:
+		# 건물 정보 창 확인용: --inspect x,y 의 건물을 고른다
+		var q: PackedStringArray = view._arg(args, "--inspect", "0,0").split(",")
+		var bi: int = world.building_at(Vector2(float(q[0]), float(q[1])), 200.0)
+		if bi >= 0:
+			info_panel.select(bi)
 	if "--demo-season" in args:
 		season_panel.run_season()
 		world.step(int(float(view._arg(args, "--start-hour", "6.5")) * 36000))

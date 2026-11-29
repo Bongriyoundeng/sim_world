@@ -65,6 +65,10 @@ pub struct SatisfactionReport {
     pub cell_score: Vec<f64>,
     /// 셀 거주자
     pub residents: Vec<f64>,
+    /// 셀 항목별 점수 0~100 (`FACTORS` 순서, 주민 없는 셀은 0) — 건물 정보 창(#86)에서 이유를 보인다
+    pub cell_factors: Vec<[f64; 5]>,
+    /// 셀 통근 점수에 쓴 평균 이동 시간 (초)
+    pub cell_commute_s: Vec<f64>,
     /// 동네 만족도 (거주자 가중 평균, 0~100)
     pub mean: f64,
     /// 항목별 거주자 가중 평균 점수 (0~100, `FACTORS` 순서)
@@ -109,6 +113,8 @@ impl Simulation {
             cols,
             cell_score: vec![-1.0; n],
             residents: vec![0.0; n],
+            cell_factors: vec![[0.0; 5]; n],
+            cell_commute_s: vec![0.0; n],
             ..Default::default()
         };
 
@@ -219,6 +225,8 @@ impl Simulation {
                 ];
                 let score = 100.0 * s.iter().zip(p.weights).map(|(a, b)| a * b).sum::<f64>();
                 rep.cell_score[i] = score;
+                rep.cell_factors[i] = s.map(|v| v * 100.0);
+                rep.cell_commute_s[i] = commute_s;
                 mean += score * res;
                 for k in 0..5 {
                     wsum[k] += s[k] * res;
