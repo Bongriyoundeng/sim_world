@@ -5,7 +5,9 @@ extends Node
 ##   1 보기  2 도로 그리기(두 번 클릭)  3 도로 삭제(클릭)
 ##   4 주거  5 상업  6 업무  7 공원  8 구역 지우기  (끌어서 칠하기)
 ##   Space 멈춤/재생   + / - 속도   C 출퇴근 통행 만들기   T 무작위 차량 200대
-##   W A S D 이동   휠 확대·축소   오른쪽 버튼 끌기 회전   Esc 도로 그리기 취소
+##   W A S D·방향키 이동   휠 확대·축소(마우스 쪽으로)   가운데 끌기·보기 도구 왼쪽 끌기 이동
+##   오른쪽 끌기·Q E 회전   Esc 도로 그리기 취소   F1 도움말
+##   키는 물리 키 위치로 읽어 한글 입력 상태에서도 동작한다. 화면 아래 도구 막대(scripts/toolbar.gd)
 ##   L 조명: 시뮬레이션 시각 ↔ 시작 시각 고정   K 계절 바꾸기 (봄·여름·가을·겨울)
 ##   H 지표 레이어 (혼잡·셀 기온·침수)   N 계절 진행 (scripts/season_panel.gd)
 ##
@@ -13,6 +15,8 @@ extends Node
 ##   --selftest               명령·차량 위치·보간 경로를 확인하고 종료 (헤드리스 가능)
 ##   --demo <폴더>            출퇴근 시나리오를 돌리며 프레임 PNG를 저장 (tools/make_demo_gif.py)
 ##   --demo-frames <n>        저장할 프레임 수 (기본 180)
+##   --uitest <폴더>          창을 띄운 채 키·마우스 입력을 흉내 내 카메라 이동·확대·도구 막대를 확인하고
+##                            단계별 화면을 저장한 뒤 종료 → "UITEST_OK"
 ##   --season-capture <png>   봄·여름 두 계절을 진행하고 `--layer heat|flood|congestion` 레이어와
 ##                            지표 패널을 띄운 화면을 저장 (화면 필요)
 
@@ -49,13 +53,15 @@ var zones_node: MeshInstance3D
 var marker: MeshInstance3D
 var hud: Label
 var season_panel: Node
+var toolbar: CanvasLayer
+var dragging_pan := false
 
 var cam_target := Vector3(0, 0, -60)
 var cam_dist := 1610.0
 var cam_yaw := -19.0
 var cam_pitch := 37.0
 
-var light_follows_sim := true
+var light_follows_sim := false   # 처음에는 낮(시작 시각) 조명. L로 시뮬레이션 시각 따라가기
 var season_i := 1
 
 var demo_dir := ""
@@ -75,6 +81,10 @@ func _ready() -> void:
 	season_panel.name = "SeasonPanel"
 	add_child(season_panel)
 	season_panel.setup(self)
+	toolbar = load("res://scripts/toolbar.gd").new()
+	toolbar.name = "Toolbar"
+	view.add_child(toolbar)
+	toolbar.setup(self)
 
 	var args := OS.get_cmdline_user_args()
 	if "--selftest" in args:
@@ -83,6 +93,8 @@ func _ready() -> void:
 		demo_dir = view._arg(args, "--demo", "demo_frames")
 		demo_total = int(view._arg(args, "--demo-frames", "180"))
 		_start_demo()
+	elif "--uitest" in args:
+		_uitest(view._arg(args, "--uitest", "uitest"))
 	elif "--season-capture" in args:
 		_season_capture(view._arg(args, "--season-capture", "season.png"), view._arg(args, "--layer", "heat"))
 
@@ -107,6 +119,7 @@ func _process(delta: float) -> void:
 	_draw_vehicles(clampf(acc / chunk_s, 0.0, 1.0))
 	_update_light(clampf(acc / chunk_s, 0.0, 1.0) * chunk_s)
 	_update_hud()
+	toolbar.refresh()
 	if demo_dir != "":
 		_demo_frame()
 
@@ -185,7 +198,9 @@ func _check_outcomes() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		_key(event.keycode)
+		# 물리 키 위치로 읽는다: 한글 입력 상태에서는 keycode가 비어 W·C·N 같은 글자 키가 안 먹는다
+		var k: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+		_key(k)
 	elif event is InputEventMouseButton:
 		_mouse_button(event)
 	elif event is InputEventMouseMotion:
@@ -193,6 +208,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			cam_yaw -= event.relative.x * 0.3
 			cam_pitch = clampf(cam_pitch + event.relative.y * 0.3, 10, 89)
 			_apply_camera()
+		elif event.button_mask & MOUSE_BUTTON_MASK_MIDDLE or dragging_pan:
+			_pan_by_drag(event.position, event.relative)
 		elif painting:
 			_paint(event.position)
 
@@ -211,13 +228,15 @@ func _key(k: Key) -> void:
 			zone_i = -1
 			_set_tool(Tool.ZONE)
 		KEY_SPACE:
-			speed_i = 4 if speed_i == 0 else 0
+			toggle_pause()
 		KEY_EQUAL, KEY_KP_ADD:
-			speed_i = mini(speed_i + 1, SPEEDS.size() - 1)
+			change_speed(1)
 		KEY_MINUS, KEY_KP_SUBTRACT:
-			speed_i = maxi(speed_i - 1, 1)
+			change_speed(-1)
 		KEY_C:
-			message = "출퇴근 통행: " + world.add_commute(2026)
+			make_commute()
+		KEY_F1:
+			toolbar.toggle_help()
 		KEY_T:
 			message = "무작위 차량 %d대" % world.add_random_trips(200, Time.get_ticks_msec(), 120.0)
 		KEY_L:
@@ -240,17 +259,39 @@ func _set_tool(t: Tool) -> void:
 	marker.visible = false
 
 
+## 도구 막대에서 부른다. zone은 Tool.ZONE일 때 구역 번호(-1 = 지우기).
+func select_tool(t: Tool, zone: int) -> void:
+	if t == Tool.ZONE:
+		zone_i = zone
+	_set_tool(t)
+
+
+func toggle_pause() -> void:
+	speed_i = 4 if speed_i == 0 else 0
+
+
+func change_speed(d: int) -> void:
+	speed_i = clampi(speed_i + d, 1, SPEEDS.size() - 1)
+
+
+func make_commute() -> void:
+	message = "출퇴근 통행: " + world.add_commute(2026)
+
 func _mouse_button(e: InputEventMouseButton) -> void:
 	if e.button_index == MOUSE_BUTTON_WHEEL_UP and e.pressed:
-		cam_dist = maxf(cam_dist * 0.9, 80)
-		_apply_camera()
+		zoom_at(e.position, 0.85)
 	elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN and e.pressed:
-		cam_dist = minf(cam_dist * 1.1, 4000)
-		_apply_camera()
+		zoom_at(e.position, 1 / 0.85)
+	elif e.button_index == MOUSE_BUTTON_MIDDLE:
+		dragging_pan = false
 	elif e.button_index == MOUSE_BUTTON_LEFT:
 		if not e.pressed:
+			dragging_pan = false
 			if painting:
 				_finish_paint()
+			return
+		if tool == Tool.VIEW:
+			dragging_pan = true      # 보기 도구에서는 왼쪽 끌기로 지도를 옮긴다
 			return
 		var p = pick(e.position)
 		if p == null:
@@ -325,10 +366,16 @@ func pick(screen: Vector2):
 
 func _camera_keys(delta: float) -> void:
 	var move := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W): move.y += 1
-	if Input.is_key_pressed(KEY_S): move.y -= 1
-	if Input.is_key_pressed(KEY_D): move.x += 1
-	if Input.is_key_pressed(KEY_A): move.x -= 1
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): move.y += 1
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): move.y -= 1
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): move.x += 1
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): move.x -= 1
+	var turn := 0.0
+	if Input.is_physical_key_pressed(KEY_Q): turn += 1
+	if Input.is_physical_key_pressed(KEY_E): turn -= 1
+	if turn != 0.0:
+		cam_yaw += turn * 60.0 * delta
+		_apply_camera()
 	if move == Vector2.ZERO:
 		return
 	var yaw := deg_to_rad(cam_yaw)
@@ -338,7 +385,39 @@ func _camera_keys(delta: float) -> void:
 	_apply_camera()
 
 
+## 마우스가 가리키는 땅 지점을 고정한 채 확대·축소한다 (factor < 1 이면 확대).
+func zoom_at(screen: Vector2, factor: float) -> void:
+	var before = pick(screen)
+	cam_dist = clampf(cam_dist * factor, 40.0, 4000.0)
+	_apply_camera()
+	var after = pick(screen)
+	if before != null and after != null:
+		var d: Vector2 = before - after
+		cam_target += Vector3(d.x, 0, -d.y)
+		_apply_camera()
+
+
+## 끌기로 지도 옮기기: 커서 아래 땅 지점이 커서를 따라가게 한다.
+func _pan_by_drag(pos: Vector2, rel: Vector2) -> void:
+	var a = pick(pos - rel)
+	var b = pick(pos)
+	if a == null or b == null:
+		# 지평선 쪽이라 땅을 못 찾으면 화면 비율로 옮긴다
+		var yaw := deg_to_rad(cam_yaw)
+		var right := Vector3(cos(yaw), 0, -sin(yaw))
+		var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
+		cam_target += (-right * rel.x + fwd * rel.y) * cam_dist * 0.002
+	else:
+		var d: Vector2 = a - b
+		cam_target += Vector3(d.x, 0, -d.y)
+	_apply_camera()
+
+
 func _apply_camera() -> void:
+	# 카메라 중심은 맵 안에 둔다
+	var half: Vector2 = view.extent / 2
+	cam_target.x = clampf(cam_target.x, -half.x, half.x)
+	cam_target.z = clampf(cam_target.z, -half.y, half.y)
 	var yaw := deg_to_rad(cam_yaw)
 	var pitch := deg_to_rad(cam_pitch)
 	var offset := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * cam_dist
@@ -434,7 +513,7 @@ func _update_hud() -> void:
 	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기"][tool]
 	if tool == Tool.ZONE:
 		tool_name += " (%s)" % (ZONE_LABELS[zone_i] if zone_i >= 0 else "지우기")
-	hud.text = "%02d:%02d  ×%d  |  도구: %s\n차량 %d대 · 도로 위 %d대 · 도착 %d · 평균 통근 %.0f초\n%s\n1 보기 2 도로 3 삭제 4~7 구역 8 지우기 · Space 멈춤 · +/- 속도 · C 출퇴근 · T 무작위 · L 조명 · K 계절 · H 레이어 · N 계절 진행" % [
+	hud.text = "%02d:%02d  ×%d  |  도구: %s\n차량 %d대 · 도로 위 %d대 · 도착 %d · 평균 통근 %.0f초\n%s" % [
 		day / 3600, (day % 3600) / 60, int(SPEEDS[speed_i]), tool_name,
 		tr["vehicles"], cur.size(), tr["arrived"], tr["mean_travel_s"], message]
 
@@ -485,6 +564,104 @@ func _selftest() -> void:
 		get_tree().quit(0)
 	else:
 		printerr("SELFTEST_FAIL ", fails)
+		get_tree().quit(1)
+
+
+# ── 입력 확인 (창 모드) ──────────────────────────────
+
+func _shot(dir: String, name: String) -> void:
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(dir.path_join(name + ".png"))
+
+
+func _key_event(k: Key, pressed: bool) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = KEY_NONE        # 한글 입력 상태처럼 keycode를 비운다
+	e.pressed = pressed
+	Input.parse_input_event(e)
+
+
+func _uitest(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	var fails := []
+	speed_i = 0
+	await _shot(dir, "0_start")
+	if toolbar == null or toolbar.tool_buttons.size() != 8 or not toolbar.help_panel.visible:
+		fails.append("도구 막대·도움말")
+	var size := get_viewport().get_visible_rect().size
+	# 1) 휠 확대: 화면 오른쪽 아래 1/4 지점 쪽으로 다가가야 한다
+	var spot := size * Vector2(0.75, 0.7)
+	var aim = pick(spot)
+	var t0 := cam_target
+	for i in 12:
+		var w := InputEventMouseButton.new()
+		w.button_index = MOUSE_BUTTON_WHEEL_UP
+		w.pressed = true
+		w.position = spot
+		Input.parse_input_event(w)
+		await get_tree().process_frame
+	var aim2 = pick(spot)
+	if cam_dist > 400 or aim == null or aim2 == null or (aim2 - aim).length() > 15.0 or cam_target.distance_to(t0) < 50:
+		fails.append("커서 쪽 확대 (dist=%.0f aim=%s aim2=%s moved=%.0f)" % [cam_dist, aim, aim2, cam_target.distance_to(t0)])
+	await _shot(dir, "1_zoomed")
+	# 2) 한글 입력 상태의 W·D 키로 이동 (물리 키)
+	var t1 := cam_target
+	_key_event(KEY_W, true)
+	_key_event(KEY_D, true)
+	for i in 30:
+		await get_tree().process_frame
+	_key_event(KEY_W, false)
+	_key_event(KEY_D, false)
+	if cam_target.distance_to(t1) < 5.0:
+		fails.append("W·D 이동")
+	await _shot(dir, "2_moved_keys")
+	# 3) 보기 도구에서 왼쪽 끌기로 이동
+	var t2 := cam_target
+	var c := size / 2
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	down.position = c
+	Input.parse_input_event(down)
+	for i in 10:
+		var m := InputEventMouseMotion.new()
+		m.position = c + Vector2(-20 * (i + 1), -10 * (i + 1))
+		m.relative = Vector2(-20, -10)
+		m.button_mask = MOUSE_BUTTON_MASK_LEFT
+		Input.parse_input_event(m)
+		await get_tree().process_frame
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	up.position = c + Vector2(-200, -100)
+	Input.parse_input_event(up)
+	await get_tree().process_frame
+	if cam_target.distance_to(t2) < 5.0:
+		fails.append("끌어서 이동")
+	await _shot(dir, "3_dragged")
+	# 4) 도구 막대: 구역(주거) 버튼, 레이어, 계절 진행
+	toolbar.tool_buttons["z0"].pressed.emit()
+	if tool != Tool.ZONE or zone_i != 0:
+		fails.append("도구 버튼")
+	_key_event(KEY_1, true)
+	await get_tree().process_frame
+	_key_event(KEY_1, false)
+	if tool != Tool.VIEW:
+		fails.append("숫자 단축키")
+	toolbar.toggle_help()
+	season_panel.run_season()
+	season_panel.set_layer(2)
+	cam_dist = 1400
+	cam_target = Vector3(0, 0, 0)
+	_apply_camera()
+	await _shot(dir, "4_season_layer")
+	if fails.is_empty():
+		print("UITEST_OK dir=%s cam_dist=%.0f target=%s" % [dir, cam_dist, cam_target])
+		get_tree().quit(0)
+	else:
+		printerr("UITEST_FAIL ", fails)
 		get_tree().quit(1)
 
 
