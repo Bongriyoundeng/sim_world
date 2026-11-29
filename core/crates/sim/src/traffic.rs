@@ -29,6 +29,9 @@ pub const MIN_GREEN_MS: u64 = 10_000;
 /// 차선 맨 앞에서 다음 차선이 가득 차 이만큼 기다리면 다른 길을 찾는다 (ms, 가정).
 /// 대기열이 서로 막아 아무도 못 움직이는 교착(gridlock)을 풀기 위한 운전자 행동.
 pub const REROUTE_WAIT_MS: u64 = 60_000;
+/// 도로가 바뀔 때 출발 전 차량 중 이 시간 안에 출발할 차량만 바로 경로를 다시 찾는다 (ms).
+/// 나머지는 출발할 때 어차피 새로 찾는다 (`Event::Depart`). 3단계 #78.
+pub const REROUTE_LOOKAHEAD_MS: u64 = 10 * 60_000;
 /// 다른 길도 없이 이만큼 기다리면 다음 차선 용량을 넘겨서라도 들어간다 (ms, 가정).
 /// 대기열 모델에서 서로 막힌 순환이 영원히 풀리지 않는 것을 막는 마지막 수단이며, 몇 번 일어났는지
 /// `TrafficStats::jam_relief`로 센다.
@@ -415,6 +418,14 @@ impl Traffic {
         for v in 0..self.vehicles.len() {
             let veh = &self.vehicles[v];
             if veh.state == VehicleState::Arrived {
+                continue;
+            }
+            // 출발이 `REROUTE_LOOKAHEAD_MS`보다 먼 차량은 출발할 때(`Event::Depart`) 경로를 새로 찾으므로
+            // 건너뛴다. 건물 수요로 하루 4만 건을 미리 예약하면 도로 하나 놓을 때 모두 다시 찾느라
+            // 몇 초씩 멈췄다 (#78). 이 차량들은 `rerouted`에 세지 않는다.
+            if veh.state == VehicleState::Scheduled
+                && veh.depart_ms > self.now_ms + REROUTE_LOOKAHEAD_MS
+            {
                 continue;
             }
             let keep = veh.step.map_or(0, |s| s + 1);

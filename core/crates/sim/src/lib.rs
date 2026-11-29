@@ -89,6 +89,19 @@ impl Simulation {
     }
 
     /// 지금까지 진행한 틱 수.
+    /// 지금 쓸 수 있는 예산 잔액 (원): 시작 자금 + 지난 계절 수지 합 − 아직 계절에 반영하지 않은 공사·정책 비용.
+    /// 음수면 빚이다 (3단계 #78).
+    pub fn cash(&self) -> f64 {
+        self.economy.starting_cash
+            + self
+                .calendar
+                .seasons
+                .iter()
+                .map(|s| s.budget.balance)
+                .sum::<f64>()
+            - self.policy_cost_pending
+    }
+
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -158,6 +171,11 @@ impl Simulation {
                 let na = node(a, g);
                 let nb = node(b, g);
                 let edge = g.add_edge(na, nb, highway, *lanes, *oneway);
+                let e = &g.edges[edge as usize];
+                let lanes_total = (e.lanes_forward + e.lanes_backward) as f64;
+                // 건설비는 정책 비용처럼 다음 계절 예산에서 빠진다 (가정, 3단계 #78)
+                let cost = length / 1000.0 * lanes_total * self.economy.road_build_cost_per_lane_km;
+                self.policy_cost_pending += cost;
                 self.traffic.sync(&self.world.road_graph);
                 let rerouted = self.traffic.reroute(None);
                 Ok(CommandResult::Applied {
@@ -165,7 +183,7 @@ impl Simulation {
                     new_nodes,
                     cells: 0,
                     rerouted,
-                    cost: 0.0,
+                    cost,
                 })
             }
             Command::RemoveRoad { edge } => {

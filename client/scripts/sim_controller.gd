@@ -52,6 +52,10 @@ var vehicles_mm: MultiMeshInstance3D
 var zones_node: MeshInstance3D
 var marker: MeshInstance3D
 var hud: Label
+var top_bar: RichTextLabel
+var shown_cash := NAN    # 잔액이 바뀌면 잠깐 색으로 알린다
+var cash_flash := 0.0
+var cash_delta := 0.0
 var season_panel: Node
 var toolbar: CanvasLayer
 var dragging_pan := false
@@ -216,6 +220,8 @@ func _check_outcomes() -> void:
 			roads_changed = roads_changed or r.has("edge")
 			zones_changed = zones_changed or r.has("cells")
 			message = "적용: %s" % JSON.stringify(r)
+			if float(r.get("cost", 0.0)) > 0.0:
+				message = "적용 · 비용 %s (다음 계절 예산에서 빠짐)" % won(float(r["cost"]))
 		else:
 			message = "거부: %s" % r.get("reason", "")
 	n_outcomes = outs.size()
@@ -522,11 +528,31 @@ func rebuild_zones() -> void:
 func _make_hud() -> void:
 	var layer := CanvasLayer.new()
 	view.add_child(layer)
+	# 화면 위 정보 막대 (3단계 #78): 날짜·시각·속도, 인구, 예산 잔액, 만족도, 탄소
+	var bar := PanelContainer.new()
+	bar.anchor_right = 1.0
+	bar.offset_bottom = 40
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.12, 0.16, 0.88)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	bar.add_theme_stylebox_override("panel", sb)
+	layer.add_child(bar)
+	top_bar = RichTextLabel.new()
+	top_bar.bbcode_enabled = true
+	top_bar.fit_content = true
+	top_bar.scroll_active = false
+	top_bar.autowrap_mode = TextServer.AUTOWRAP_OFF
+	top_bar.add_theme_font_size_override("normal_font_size", 19)
+	top_bar.add_theme_font_size_override("bold_font_size", 19)
+	bar.add_child(top_bar)
 	var panel := PanelContainer.new()
-	panel.position = Vector2(12, 12)
+	panel.position = Vector2(12, 50)
 	layer.add_child(panel)
 	hud = Label.new()
-	hud.add_theme_font_size_override("font_size", 18)
+	hud.add_theme_font_size_override("font_size", 16)
 	panel.add_child(hud)
 
 
@@ -545,12 +571,59 @@ func _update_hud() -> void:
 	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기"][tool]
 	if tool == Tool.ZONE:
 		tool_name += " (%s)" % (ZONE_LABELS[zone_i] if zone_i >= 0 else "지우기")
-	var people := ""
+	hud.text = "도구: %s\n도로 위 차량 %d대 · 오늘 도착 %d · 평균 이동 %.1f분\n%s" % [
+		tool_name, cur.size(), tr["arrived"], tr["mean_travel_s"] / 60.0, message]
+	top_bar.text = top_bar_text(day)
+
+
+## 정보 막대 한 줄 (3단계 #78). 만족도·탄소는 #79·#80에서 채운다.
+func top_bar_text(day_s: int) -> String:
+	var d: int = world.day()
+	# 계절 경계는 계절 진행 보고서 기준 (계절 진행을 낮에 누르면 그날을 마저 보내고 다음 날 시작한다)
+	var season := 0
+	var day_in := d + 1
+	var reps: Array = season_panel.reports if season_panel else []
+	if not reps.is_empty():
+		season = reps.size()
+		day_in = d - int(reps[-1]["first_day"]) - int(reps[-1]["days"]) + 1
+	var date := "%d년 %s %d일" % [2026 + season / 4, ["봄", "여름", "가을", "겨울"][season % 4], maxi(day_in, 1)]
+	var spd := "멈춤" if SPEEDS[speed_i] == 0.0 else "×%d" % int(SPEEDS[speed_i])
+	var cash: float = world.cash()
+	if is_nan(shown_cash):
+		shown_cash = cash
+	elif absf(cash - shown_cash) > 1.0:
+		cash_delta = cash - shown_cash
+		shown_cash = cash
+		cash_flash = 3.0
+	var cash_col := "#ffffff" if cash >= 0.0 else "#ff7a6a"
+	var cash_txt := "[color=%s]%s[/color]" % [cash_col, won(cash)]
+	if cash_flash > 0.0:
+		cash_flash -= get_process_delta_time()
+		cash_txt += " [color=%s](%s%s)[/color]" % ["#7dff8a" if cash_delta > 0 else "#ffb36a", "+" if cash_delta > 0 else "−", won(absf(cash_delta))]
+	var pop := "—"
 	if living:
-		people = "주민 %d명 · 일자리 %d개 · " % [int(city.get("residents", 0)), int(city.get("workers", 0))]
-	hud.text = "%d일차 %02d:%02d  ×%d  |  도구: %s\n%s도로 위 차량 %d대 · 도착 %d · 평균 이동 %.1f분\n%s" % [
-		world.day() + 1, day / 3600, (day % 3600) / 60, int(SPEEDS[speed_i]), tool_name,
-		people, cur.size(), tr["arrived"], tr["mean_travel_s"] / 60.0, message]
+		pop = "%s명" % thousands(int(city.get("residents", 0)))
+	return "[b]%s  %02d:%02d[/b]  %s    인구 [b]%s[/b]    일자리 %s    예산 %s    만족도 [color=#aaaaaa]준비 중[/color]    탄소 [color=#aaaaaa]준비 중[/color]" % [
+		date, day_s / 3600, (day_s % 3600) / 60, spd, pop,
+		thousands(int(city.get("workers", 0))) if living else "—", cash_txt]
+
+
+## 원 → "12.3억 원" (1억 미만은 "3,400만 원").
+static func won(v: float) -> String:
+	var a := absf(v)
+	var sign := "−" if v < 0.0 else ""
+	if a >= 1e8:
+		return "%s%.1f억 원" % [sign, a / 1e8]
+	return "%s%s만 원" % [sign, thousands(int(a / 1e4))]
+
+
+static func thousands(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return ("-" if n < 0 else "") + s + out
 
 
 # ── 자체 확인 (헤드리스) ───────────────────────────────
@@ -565,9 +638,15 @@ func _selftest() -> void:
 	if zones_node.mesh == null:
 		fails.append("구역 표시")
 
+	var cash0: float = world.cash()
 	var id := add_road(Vector2(-700, 700), Vector2(-600, 700))
 	if id < 0 or world.road_count() != roads0 + 1:
 		fails.append("도로 그리기")
+	if not world.cash() < cash0:
+		fails.append("도로 건설비 차감")
+	_update_hud()
+	if "예산" not in top_bar.text or "억 원" not in top_bar.text:
+		fails.append("정보 막대")
 
 	var edge: int = world.nearest_edge(Vector2(-650, 700), 5.0)
 	submit({"type": "remove_road", "edge": edge})
@@ -713,7 +792,16 @@ func _play_capture(path: String, seconds: float) -> void:
 		_apply_camera()
 	if toolbar.help_panel.visible:
 		toolbar.toggle_help()
-	await get_tree().create_timer(seconds).timeout
+	if "--demo-road" in args:
+		# 정보 막대 확인용: 화면 가운데 근처에 도로 하나를 놓아 잔액이 줄어드는 것을 보인다
+		await get_tree().create_timer(maxf(seconds - 1.5, 0.5)).timeout
+		var c := Vector2(cam_target.x, -cam_target.z)
+		var t0 := Time.get_ticks_msec()
+		add_road(c + Vector2(-120, -40), c + Vector2(120, -40))
+		print("ROAD_APPLY_MS %d" % (Time.get_ticks_msec() - t0))
+		await get_tree().create_timer(1.0).timeout
+	else:
+		await get_tree().create_timer(seconds).timeout
 	var fps := Engine.get_frames_per_second()
 	for i in 3:
 		await RenderingServer.frame_post_draw

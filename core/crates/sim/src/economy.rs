@@ -31,6 +31,10 @@ pub struct EconomyParams {
     pub capitalization_discount: f64,
     /// 차선 1 km 계절 유지비 (원, 가정)
     pub road_upkeep_per_lane_km: f64,
+    /// 새 도로 차선 1 km 건설비 (원, 가정 — 3단계 #78, 도로 그리기 비용)
+    pub road_build_cost_per_lane_km: f64,
+    /// 게임 시작 자금 (원, 가정 — 3단계 #78)
+    pub starting_cash: f64,
     /// 승용차 분담률 범위와 반감 밀도 (명/㎢, 가정)
     pub car_share_max: f64,
     pub car_share_min: f64,
@@ -48,6 +52,8 @@ impl Default for EconomyParams {
             reference_tax_rate: 0.002,
             capitalization_discount: 0.05,
             road_upkeep_per_lane_km: 5_000_000.0,
+            road_build_cost_per_lane_km: 1_500_000_000.0,
+            starting_cash: 5_000_000_000.0,
             car_share_max: 0.7,
             car_share_min: 0.2,
             car_share_half_density: 15_000.0,
