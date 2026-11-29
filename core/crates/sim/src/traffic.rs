@@ -44,7 +44,7 @@ pub const JAM_RELIEF_WAIT_MS: u64 = 300_000;
 pub const TLS_JOIN_DIST_M: f64 = 20.0;
 
 /// 결정론적 난수 (SplitMix64). 같은 시드면 같은 수열.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rng(u64);
 
 impl Rng {
@@ -66,7 +66,9 @@ impl Rng {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 enum Event {
     /// 차량 출발 시각이 됨
     Depart(u32),
@@ -76,7 +78,7 @@ enum Event {
     Wake(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum VehicleState {
     /// 출발 전
     Scheduled,
@@ -93,7 +95,7 @@ pub enum VehicleState {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Vehicle {
     pub id: u32,
     pub origin: u32,
@@ -118,7 +120,7 @@ pub struct Vehicle {
     reroute_at_ms: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ArcInfo {
     tail: u32,
     head: u32,
@@ -142,7 +144,7 @@ pub fn is_major_road(highway: &str) -> bool {
     )
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct LaneState {
     arc: u32,
     capacity: u32,
@@ -153,7 +155,7 @@ struct LaneState {
 }
 
 /// 2현시 고정 신호. 주기 = 녹색A + 손실 + 녹색B + 손실.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Signal {
     /// (들어오는 arc, 현시 0 또는 1)
     pub phase_of: Vec<(u32, u8)>,
@@ -195,7 +197,7 @@ impl Signal {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct NodeState {
     /// 통과를 기다리는 차량 (요청 순서)
     waiting: Vec<u32>,
@@ -219,7 +221,7 @@ pub struct TrafficStats {
     pub cancelled: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Traffic {
     arcs: Vec<Option<ArcInfo>>,
     node_out: Vec<Vec<u32>>,

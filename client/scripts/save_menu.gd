@@ -187,7 +187,15 @@ func save_game() -> String:
 		"saved_at": Time.get_datetime_string_from_system(false, true),
 		"summary": "%s · 예산 %s" % [ctrl.top_bar_date(), ctrl.won(world.cash())],
 		"actions": actions,
+		"snapshot": slot + ".sav",
+		"client": client_state(),
 	}
+	# 코어 상태 스냅샷 (#94): 불러오기는 이것을 바로 복원하고, 없으면 행동 기록을 재생한다
+	var bf := FileAccess.open(SAVE_DIR.path_join(slot + ".sav"), FileAccess.WRITE)
+	if bf == null:
+		return "저장 실패: %s" % error_string(FileAccess.get_open_error())
+	bf.store_buffer(world.save_bytes())
+	bf.close()
 	var f := FileAccess.open(save_path(), FileAccess.WRITE)
 	if f == null:
 		return "저장 실패: %s" % error_string(FileAccess.get_open_error())
@@ -231,12 +239,60 @@ func replay_pending() -> bool:
 	var d: Dictionary = Engine.get_meta("dongne_load")
 	Engine.remove_meta("dongne_load")
 	var t0 := Time.get_ticks_msec()
-	var ok := replay(d)
+	var how := "스냅샷"
+	var ok := false
+	var snap := SAVE_DIR.path_join(String(d.get("snapshot", "")))
+	if d.has("snapshot") and FileAccess.file_exists(snap) and not "--force-replay" in OS.get_cmdline_user_args():
+		ok = restore(d, FileAccess.get_file_as_bytes(snap))
+	else:
+		how = "재생"
+		ok = replay(d)
 	last_replay_ok = ok
-	ctrl.message = "불러옴: %s (%.1f초, 상태 %s)" % [d.get("summary", ""), (Time.get_ticks_msec() - t0) / 1000.0,
+	ctrl.message = "불러옴(%s): %s (%.1f초, 상태 %s)" % [how, d.get("summary", ""), (Time.get_ticks_msec() - t0) / 1000.0,
 		"일치" if ok else "불일치 — 저장 뒤 코어가 바뀌었을 수 있음"]
 	print("LOAD_REPLAY ", "MATCH" if ok else "MISMATCH", " ", world.state_hash(), " ", d.get("state_hash", ""))
 	return true
+
+
+## 화면 쪽 상태 (계절 보고서, 목표, 오늘 주민 수요 요약, 시민 목소리). 스냅샷과 함께 저장한다.
+func client_state() -> Dictionary:
+	return {
+		"reports": ctrl.season_panel.reports,
+		"goals": {"goals": ctrl.goals.goals, "done": ctrl.goals.done, "tried": ctrl.goals.tried,
+			"last_result": ctrl.goals.last_result},
+		"city": ctrl.city,
+		"living_day": ctrl.living_day,
+		"voices": ctrl.voices.items,
+	}
+
+
+## 코어 스냅샷을 덮어쓰고 화면 쪽 상태를 되살린다. 해시가 저장 때와 같으면 true.
+func restore(d: Dictionary, bytes: PackedByteArray) -> bool:
+	if not world.load_bytes(bytes):
+		push_warning("스냅샷 복원 실패: %s — 행동 기록을 재생합니다" % world.last_error())
+		return replay(d)
+	var c: Dictionary = d.get("client", {})
+	ctrl.season_panel.reports = c.get("reports", [])
+	var g: Dictionary = c.get("goals", {})
+	ctrl.goals.goals = g.get("goals", [])
+	ctrl.goals.done = int(g.get("done", 0))
+	ctrl.goals.tried = int(g.get("tried", 0))
+	ctrl.goals.last_result = String(g.get("last_result", ""))
+	ctrl.city = c.get("city", ctrl.city)
+	ctrl.living_day = int(c.get("living_day", world.day()))
+	ctrl.voices.items = c.get("voices", [])
+	ctrl.voices._render()
+	actions = d.get("actions", [])
+	ctrl.after_jump()
+	ctrl.rebuild_zones()
+	ctrl.view.rebuild_roads()
+	ctrl.season_panel._refresh_panel()
+	ctrl.season_panel.refresh_satisfaction()
+	ctrl.policy_visuals.rebuild()
+	ctrl.policy_panel.tax_rate = world.tax_rate()
+	ctrl.policy_panel._refresh_tax()
+	ctrl.goals.render()
+	return world.state_hash() == String(d.get("state_hash", ""))
 
 
 ## 저장 데이터를 지금 동네에 재생한다. 끝 상태 해시가 저장 때와 같으면 true.

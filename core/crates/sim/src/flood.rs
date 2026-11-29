@@ -55,7 +55,7 @@ impl Default for FloodParams {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct FloodReport {
     pub rows: u32,
     pub cols: u32,

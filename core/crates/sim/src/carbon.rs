@@ -34,7 +34,7 @@ impl Default for CarbonParams {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CarbonReport {
     /// 그날 출발한 차량의 주행 거리 합 (km, 지금까지 지나간 차선 기준)
     pub vehicle_km: f64,

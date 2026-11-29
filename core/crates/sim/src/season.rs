@@ -15,7 +15,7 @@ pub const DAY_TICKS: u64 = DAY_MS / TICK_MS;
 pub const DEFAULT_START_YEAR: u32 = 2026;
 
 /// 하루·계절 경계 기록.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CalendarEvent {
     SeasonStart { season: u32 },
     DayStart { day: u32 },
@@ -23,7 +23,7 @@ pub enum CalendarEvent {
     SeasonEnd { season: u32 },
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Calendar {
     pub log: Vec<CalendarEvent>,
     pub seasons: Vec<SeasonReport>,
@@ -32,7 +32,7 @@ pub struct Calendar {
 }
 
 /// 하루 보고서: 그날 출발한 통행만 센다.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct DayReport {
     /// 0부터 세는 날짜 (시뮬레이션 시각 ÷ 하루)
     pub day: u32,
@@ -47,7 +47,7 @@ pub struct DayReport {
 }
 
 /// 계절 보고서 (대표일 × 90일).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SeasonReport {
     /// 0부터 세는 계절 번호 (0 = 1년차 첫 계절)
     pub season: u32,

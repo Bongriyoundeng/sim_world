@@ -16,7 +16,7 @@ use dongne_world::{World, Zone};
 
 use crate::traffic::is_major_road;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EconomyParams {
     /// 기준 토지가치 (원/㎡, 가정 — 개별공시지가로 교체 예정)
     pub base_land_value: f64,
@@ -121,7 +121,7 @@ pub fn land_values(world: &World, p: &EconomyParams) -> Vec<f64> {
 }
 
 /// 계절 재정.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct SeasonBudget {
     pub property_tax: f64,
     pub road_upkeep: f64,

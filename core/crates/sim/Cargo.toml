@@ -6,8 +6,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bincode = "1.3.3"
 dongne-api.workspace = true
 dongne-world.workspace = true
+flate2 = "1.0.35"
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

@@ -10,6 +10,7 @@
 
 - Godot Engine: MIT — GPL-3.0과 함께 사용 가능
 - PyO3, godot-rust(gdext): MIT/Apache-2.0 — 호환
+- bincode, flate2: MIT/Apache-2.0 — 호환
 - 새 의존성은 GPL-3.0과 호환되는 라이선스만 씁니다 (MIT, BSD, Apache-2.0, LGPL, MPL-2.0 등).
 
 ## 알려진 제약

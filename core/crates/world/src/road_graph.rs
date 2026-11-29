@@ -75,7 +75,7 @@ pub fn lanes_by_direction(highway: &str, lanes: Option<u32>, oneway: bool) -> (u
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Node {
     pub id: u32,
     pub x: f64,
@@ -84,7 +84,7 @@ pub struct Node {
     pub boundary: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Edge {
     pub id: u32,
     pub from: u32,
@@ -105,7 +105,7 @@ pub struct Edge {
 }
 
 /// 차선 대기열 모델의 차선 하나.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Lane {
     pub id: u32,
     pub edge: u32,
@@ -118,7 +118,7 @@ pub struct Lane {
     pub capacity: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RoadGraph {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,

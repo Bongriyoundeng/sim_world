@@ -49,7 +49,7 @@ impl Default for HeatParams {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HeatReport {
     pub tmax_c: f64,
     pub rows: u32,

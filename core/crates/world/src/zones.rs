@@ -3,7 +3,7 @@
 pub use dongne_api::Zone;
 use dongne_api::{Point, ZoneArea};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ZoneMap {
     pub rows: u32,
     pub cols: u32,

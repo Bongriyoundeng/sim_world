@@ -6,7 +6,7 @@ use std::io::BufReader;
 use std::path::Path;
 
 /// 셀 값 격자 (행 우선).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Grid<T> {
     pub rows: u32,
     pub cols: u32,
@@ -20,7 +20,7 @@ impl<T: Copy> Grid<T> {
 }
 
 /// 토지 피복 비율 (0~1).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LandCover {
     pub impervious: Grid<f32>,
     pub canopy: Grid<f32>,
