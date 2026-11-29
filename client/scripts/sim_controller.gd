@@ -65,6 +65,9 @@ var light_follows_sim := false   # 처음에는 낮(시작 시각) 조명. L로 
 var season_i := 1
 
 var demo_dir := ""
+var living := false     # 건물 주민의 하루 통행을 날마다 예약 (3단계 #77)
+var living_day := -1
+var city := {}          # 마지막 건물 수요 요약: residents·workers·trips
 var demo_frames := 0
 var demo_total := 180
 
@@ -97,6 +100,10 @@ func _ready() -> void:
 		_uitest(view._arg(args, "--uitest", "uitest"))
 	elif "--season-capture" in args:
 		_season_capture(view._arg(args, "--season-capture", "season.png"), view._arg(args, "--layer", "heat"))
+	if not ("--selftest" in args or "--demo" in args or "--season-capture" in args or "--empty" in args):
+		start_living(float(view._arg(args, "--start-hour", "6.5")))
+	if "--play-capture" in args:
+		_play_capture(view._arg(args, "--play-capture", "play.png"), float(view._arg(args, "--play-seconds", "8")))
 
 
 # ── 진행과 보간 ──────────────────────────────────────────
@@ -127,13 +134,38 @@ func _process(delta: float) -> void:
 func _advance() -> void:
 	prev = cur
 	world.step(CHUNK_TICKS)
+	if living and world.day() != living_day:
+		_schedule_day()
 	cur = _fetch_positions()
 	if pending_cmds > 0:
 		_check_outcomes()
 
 
+## 살아 있는 동네 (#77): 실제 건물의 주민·종사자가 날마다 출퇴근·방문한다.
+## 자정(지금 날짜)에 그날 통행을 예약하고 `start_hour`시까지 빨리 진행해 그 시각부터 보여 준다.
+func start_living(start_hour: float) -> void:
+	living = true
+	world.set_building_demand(true)
+	_schedule_day()
+	var target := int(world.day() * 864000 + start_hour * 36000)
+	if target > world.tick():
+		world.step(target - world.tick())
+	after_jump()
+	message = "평택역 원도심 주민 %d명 · 일자리 %d개 · 오늘 차량 통행 %d건" % [
+		int(city.get("residents", 0)), int(city.get("workers", 0)), int(city.get("trips", 0))]
+
+
+func _schedule_day() -> void:
+	living_day = world.day()
+	var r = JSON.parse_string(world.add_building_demand(2026 + living_day))
+	if r is Dictionary:
+		city = r
+
+
 ## 계절 진행처럼 시계가 크게 건너뛴 뒤 차량 위치를 새로 읽는다 (보간 없이).
 func after_jump() -> void:
+	if living and world.day() != living_day:
+		_schedule_day()
 	cur = _fetch_positions()
 	prev = cur
 	acc = 0.0
@@ -513,9 +545,12 @@ func _update_hud() -> void:
 	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기"][tool]
 	if tool == Tool.ZONE:
 		tool_name += " (%s)" % (ZONE_LABELS[zone_i] if zone_i >= 0 else "지우기")
-	hud.text = "%02d:%02d  ×%d  |  도구: %s\n차량 %d대 · 도로 위 %d대 · 도착 %d · 평균 통근 %.0f초\n%s" % [
-		day / 3600, (day % 3600) / 60, int(SPEEDS[speed_i]), tool_name,
-		tr["vehicles"], cur.size(), tr["arrived"], tr["mean_travel_s"], message]
+	var people := ""
+	if living:
+		people = "주민 %d명 · 일자리 %d개 · " % [int(city.get("residents", 0)), int(city.get("workers", 0))]
+	hud.text = "%d일차 %02d:%02d  ×%d  |  도구: %s\n%s도로 위 차량 %d대 · 도착 %d · 평균 이동 %.1f분\n%s" % [
+		world.day() + 1, day / 3600, (day % 3600) / 60, int(SPEEDS[speed_i]), tool_name,
+		people, cur.size(), tr["arrived"], tr["mean_travel_s"] / 60.0, message]
 
 
 # ── 자체 확인 (헤드리스) ───────────────────────────────
@@ -663,6 +698,29 @@ func _uitest(dir: String) -> void:
 	else:
 		printerr("UITEST_FAIL ", fails)
 		get_tree().quit(1)
+
+
+# ── 플레이 화면 캡처 (3단계 완료 기준: 실제 게임 화면) ──────────
+
+## 보통 게임처럼 `seconds`초 동안 재생(기본 ×60)한 뒤 도움말을 닫고 화면을 저장한다.
+## `--cam x,z,거리` 로 카메라 위치를 고를 수 있다. 출력: "PLAY_CAPTURE <png> ok fps=… vehicles=…"
+func _play_capture(path: String, seconds: float) -> void:
+	var args := OS.get_cmdline_user_args()
+	if "--cam" in args:
+		var c: PackedStringArray = view._arg(args, "--cam", "0,0,1600").split(",")
+		cam_target = Vector3(float(c[0]), 0, float(c[1]))
+		cam_dist = float(c[2])
+		_apply_camera()
+	if toolbar.help_panel.visible:
+		toolbar.toggle_help()
+	await get_tree().create_timer(seconds).timeout
+	var fps := Engine.get_frames_per_second()
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	var err := get_viewport().get_texture().get_image().save_png(path)
+	print("PLAY_CAPTURE %s %s fps=%d vehicles=%d time=%.0fs" % [
+		path, "ok" if err == OK else "error %d" % err, fps, cur.size(), world.time_s()])
+	get_tree().quit(0 if err == OK else 1)
 
 
 # ── 계절 화면 캡처 ─────────────────────────────────────

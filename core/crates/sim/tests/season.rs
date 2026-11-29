@@ -107,3 +107,22 @@ fn seasons_are_deterministic() {
     };
     assert_eq!(run(), run());
 }
+
+/// 3단계 #77: 구역을 칠하지 않아도 `building_demand`를 켜면 계절 대표일에 건물 주민 통행이 생긴다.
+#[test]
+fn season_uses_building_demand_without_zones() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../maps/pyeongtaek-station");
+    let mut off = Simulation::new(load_map(&dir).unwrap());
+    let r_off = off.run_season(&DemandParams::default(), 7);
+    assert_eq!(r_off.representative.trips, 0);
+
+    let mut on = Simulation::new(load_map(&dir).unwrap());
+    on.building_demand = true;
+    let r_on = on.run_season(&DemandParams::default(), 7);
+    assert!(
+        r_on.representative.trips > 1000,
+        "trips={}",
+        r_on.representative.trips
+    );
+    assert!(r_on.mean_commute_s > 0.0);
+}

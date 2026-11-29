@@ -69,7 +69,7 @@ impl Simulation {
         }
         self.step(0);
         let day = self.day();
-        self.add_commute_at(params, seed, day as u64 * DAY_MS);
+        self.add_day_demand_at(params, seed, day as u64 * DAY_MS);
         let g = &self.world.road_graph;
         let mut lanes_of: Vec<Vec<u32>> = vec![Vec::new(); g.edges.len()];
         for l in &g.lanes {

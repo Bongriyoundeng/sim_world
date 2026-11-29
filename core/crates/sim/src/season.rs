@@ -170,7 +170,7 @@ impl Simulation {
             .log
             .push(CalendarEvent::SeasonStart { season });
 
-        self.add_commute_at(
+        self.add_day_demand_at(
             params,
             seed.wrapping_add(season as u64),
             first_day as u64 * DAY_MS,
