@@ -18,6 +18,7 @@ godot --path client -- --capture n.png --view street --time 21:30 --season winte
 godot --path client -- --map D:/other/map-package  # 다른 맵 패키지
 godot --headless --path client -- --selftest     # 명령·차량 위치·보간 확인 → "SELFTEST_OK …"
 godot --path client -- --demo frames/            # 출퇴근 장면을 돌리며 프레임 PNG 저장
+godot --path client -- --season-capture s.png --layer heat   # 봄·여름 진행 후 지표 레이어(heat·flood·congestion)와 패널 캡처
 ```
 
 ## 플레이 (`scripts/sim_controller.gd`)
@@ -35,10 +36,20 @@ godot --path client -- --demo frames/            # 출퇴근 장면을 돌리며
 | `W A S D`, 휠, 오른쪽 끌기 | 카메라 이동, 확대·축소, 회전 |
 | `L` | 조명: 시뮬레이션 시각 따라가기 ↔ 시작 시각(09:00) 고정 |
 | `K` | 계절 바꾸기 (봄·여름·가을·겨울: 해 길과 지형 색) |
+| `H` | 지표 레이어: 없음 → 교통 혼잡 → 셀 기온 → 침수 수심 |
+| `N`, 패널의 "계절 진행" | 한 계절 진행(대표 평일 + 기후 사건일) → 5대 지표·보좌관 브리핑 갱신 |
 
 - 도구는 모두 코어 명령(`schema/commands`)으로 바뀌어 다음 틱 경계에 적용되고, 결과(적용·거부)가 화면 위쪽에 나옵니다. 멈춰 있어도 바로 적용됩니다.
 - **차량 보간**: 코어를 0.5초(5틱)씩 진행하고, 그 사이 프레임은 앞뒤 위치를 선형 보간합니다(진행 방향은 각도 보간). 차량 위치는 코어의 `lane_positions`가 차선 안 진행률과 대기열 순번(앞차 뒤 7.5 m)으로 계산합니다. 차량은 잘 보이게 실제보다 조금 크게(6 × 3 m) 그립니다.
 - 구역은 반투명 색 사각형으로 표시합니다 (주거 초록, 상업 파랑, 업무 주황, 공원 진초록).
+
+## 계절 결정 화면 (`scripts/season_panel.gd`, 2단계 #43)
+
+- 오른쪽 패널: 5대 지표(이동 시간, 재정, 시민 만족도(아직 없음), 기후 안전, 탄소(2단계 이후))와 보좌관 브리핑. 브리핑 문장은 계절 보고서 값만 쓰며, 근거 검사를 거친 브리핑 형식은 [schema/briefings](../schema/briefings/README.md)(`ai/src/dongne_ai/briefing.py`)입니다.
+- 기후 시나리오는 `schema/climate/examples/synthetic.json`(값을 임의로 정한 시나리오)을 읽습니다.
+- 레이어: 교통 혼잡(엣지별 차량 ÷ 차선 용량, 1초마다 갱신), 셀 기온(이번 계절 폭염 사건일 최고기온 기준 −1.5 ~ +1 °C), 침수 수심(이번 계절 집중호우의 셀 최대 수심, 30 cm = 통행 불가). 코어의 `heat_cells`·`flood_depths`·`edge_load`를 그립니다.
+
+![계절 결정 화면 — 셀 기온 레이어](../docs/images/season-panel-heat.png)
 
 ## 맵 보기 (`scenes/map_view.tscn`, `scripts/map_view.gd`)
 

@@ -7,11 +7,14 @@ extends Node
 ##   Space 멈춤/재생   + / - 속도   C 출퇴근 통행 만들기   T 무작위 차량 200대
 ##   W A S D 이동   휠 확대·축소   오른쪽 버튼 끌기 회전   Esc 도로 그리기 취소
 ##   L 조명: 시뮬레이션 시각 ↔ 시작 시각 고정   K 계절 바꾸기 (봄·여름·가을·겨울)
+##   H 지표 레이어 (혼잡·셀 기온·침수)   N 계절 진행 (scripts/season_panel.gd)
 ##
 ## 명령줄 (godot --path client -- …)
 ##   --selftest               명령·차량 위치·보간 경로를 확인하고 종료 (헤드리스 가능)
 ##   --demo <폴더>            출퇴근 시나리오를 돌리며 프레임 PNG를 저장 (tools/make_demo_gif.py)
 ##   --demo-frames <n>        저장할 프레임 수 (기본 180)
+##   --season-capture <png>   봄·여름 두 계절을 진행하고 `--layer heat|flood|congestion` 레이어와
+##                            지표 패널을 띄운 화면을 저장 (화면 필요)
 
 enum Tool { VIEW, ROAD, REMOVE, ZONE }
 
@@ -45,6 +48,7 @@ var vehicles_mm: MultiMeshInstance3D
 var zones_node: MeshInstance3D
 var marker: MeshInstance3D
 var hud: Label
+var season_panel: Node
 
 var cam_target := Vector3(0, 0, -60)
 var cam_dist := 1610.0
@@ -67,6 +71,10 @@ func _ready() -> void:
 	_make_hud()
 	rebuild_zones()
 	_apply_camera()
+	season_panel = load("res://scripts/season_panel.gd").new()
+	season_panel.name = "SeasonPanel"
+	add_child(season_panel)
+	season_panel.setup(self)
 
 	var args := OS.get_cmdline_user_args()
 	if "--selftest" in args:
@@ -75,6 +83,8 @@ func _ready() -> void:
 		demo_dir = view._arg(args, "--demo", "demo_frames")
 		demo_total = int(view._arg(args, "--demo-frames", "180"))
 		_start_demo()
+	elif "--season-capture" in args:
+		_season_capture(view._arg(args, "--season-capture", "season.png"), view._arg(args, "--layer", "heat"))
 
 
 # ── 진행과 보간 ──────────────────────────────────────────
@@ -107,6 +117,13 @@ func _advance() -> void:
 	cur = _fetch_positions()
 	if pending_cmds > 0:
 		_check_outcomes()
+
+
+## 계절 진행처럼 시계가 크게 건너뛴 뒤 차량 위치를 새로 읽는다 (보간 없이).
+func after_jump() -> void:
+	cur = _fetch_positions()
+	prev = cur
+	acc = 0.0
 
 
 func _fetch_positions() -> Dictionary:
@@ -181,6 +198,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _key(k: Key) -> void:
+	if season_panel and season_panel.key(k):
+		return
 	match k:
 		KEY_1: _set_tool(Tool.VIEW)
 		KEY_2: _set_tool(Tool.ROAD)
@@ -415,7 +434,7 @@ func _update_hud() -> void:
 	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기"][tool]
 	if tool == Tool.ZONE:
 		tool_name += " (%s)" % (ZONE_LABELS[zone_i] if zone_i >= 0 else "지우기")
-	hud.text = "%02d:%02d  ×%d  |  도구: %s\n차량 %d대 · 도로 위 %d대 · 도착 %d · 평균 통근 %.0f초\n%s\n1 보기 2 도로 3 삭제 4~7 구역 8 지우기 · Space 멈춤 · +/- 속도 · C 출퇴근 · T 무작위 · L 조명 · K 계절" % [
+	hud.text = "%02d:%02d  ×%d  |  도구: %s\n차량 %d대 · 도로 위 %d대 · 도착 %d · 평균 통근 %.0f초\n%s\n1 보기 2 도로 3 삭제 4~7 구역 8 지우기 · Space 멈춤 · +/- 속도 · C 출퇴근 · T 무작위 · L 조명 · K 계절 · H 레이어 · N 계절 진행" % [
 		day / 3600, (day % 3600) / 60, int(SPEEDS[speed_i]), tool_name,
 		tr["vehicles"], cur.size(), tr["arrived"], tr["mean_travel_s"], message]
 
@@ -457,13 +476,42 @@ func _selftest() -> void:
 	if vehicles_mm.multimesh.instance_count != cur.size():
 		fails.append("차량 표시")
 
+	season_panel.selftest(fails)
+
 	if fails.is_empty():
-		print("SELFTEST_OK roads=%d zones=%d vehicles_on_road=%d moved=%d time=%.1fs" % [
-			world.road_count(), world.zone_cells().size() / 3, cur.size(), moved, world.time_s()])
+		print("SELFTEST_OK roads=%d zones=%d vehicles_on_road=%d moved=%d seasons=%d day=%d" % [
+			world.road_count(), world.zone_cells().size() / 3, cur.size(), moved,
+			season_panel.reports.size(), world.day()])
 		get_tree().quit(0)
 	else:
 		printerr("SELFTEST_FAIL ", fails)
 		get_tree().quit(1)
+
+
+# ── 계절 화면 캡처 ─────────────────────────────────────
+
+func _season_capture(path: String, layer_name: String) -> void:
+	var rect := func(x0, y0, x1, y1): return {"polygon": [
+		{"x": x0, "y": y0}, {"x": x1, "y": y0}, {"x": x1, "y": y1}, {"x": x0, "y": y1}]}
+	# tests/scenarios/scenario.py와 같은 구역, 가운데 600 m에 가로수
+	submit({"type": "set_zone", "area": rect.call(-700, -700, -300, -300), "zone": "residential"})
+	submit({"type": "set_zone", "area": rect.call(-250, -400, 50, -100), "zone": "office"})
+	submit({"type": "set_zone", "area": rect.call(200, 0, 500, 300), "zone": "commercial"})
+	season_panel.run_season()
+	submit({"type": "plant_trees", "area": rect.call(-300, -300, 300, 300)})
+	season_panel.run_season()
+	var l: int = {"congestion": 1, "heat": 2, "flood": 3}.get(layer_name, 2)
+	if l == 1:
+		world.add_commute(2026)
+		world.step(int(8 * 3600 * 10) - 1)
+		after_jump()
+	season_panel.set_layer(l)
+	speed_i = 0
+	for i in 10:
+		await RenderingServer.frame_post_draw
+	var err := get_viewport().get_texture().get_image().save_png(path)
+	print("SEASON_CAPTURE %s %s" % [path, "ok" if err == OK else "error %d" % err])
+	get_tree().quit(0 if err == OK else 1)
 
 
 # ── 데모 녹화 ──────────────────────────────────────────
