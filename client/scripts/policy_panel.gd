@@ -157,6 +157,7 @@ func _apply_tax() -> void:
 	_refresh_tax()
 	ctrl.season_panel.refresh_satisfaction()
 	var d := _sat_mean() - before
+	ctrl.voices.tax(tax_rate, d)
 	_set_info("재산세율을 %.2f%%로 바꿨습니다. 시민 만족도 %+.1f점. 세수 변화는 다음 계절 예산에 반영됩니다." % [tax_rate * 100.0, d])
 
 
@@ -242,6 +243,7 @@ func apply_pending() -> void:
 	float_label.text = "%s\n기온 %+.1f°C · 만족도 %+.1f" % [label, dh, ds]
 	float_label.modulate = Color(0.55, 1.0, 0.6) if ds >= 0.0 else Color(1.0, 0.65, 0.45)
 	float_label.position = Vector3(c.x, ctrl.view.height_at(c) + 60.0, -c.y)
+	ctrl.voices.policy(label, c, dh, ds, float(pending["cost"]))
 	float_label.visible = true
 	float_t = FLOAT_SECONDS
 	_set_info("[b]%s 적용[/b] · 비용 %s (다음 계절 예산에서 빠짐)\n이 영역 여름 한낮 셀 기온 %+.2f °C, 주민 만족도 %+.1f점" % [

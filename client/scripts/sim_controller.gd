@@ -60,6 +60,7 @@ var season_panel: Node
 var toolbar: CanvasLayer
 var policy_panel: CanvasLayer
 var save_menu: CanvasLayer
+var voices: CanvasLayer
 var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
 var dragging_pan := false
 
@@ -99,6 +100,10 @@ func _ready() -> void:
 	policy_panel.name = "PolicyPanel"
 	view.add_child(policy_panel)
 	policy_panel.setup(self)
+	voices = load("res://scripts/voices.gd").new()
+	voices.name = "Voices"
+	view.add_child(voices)
+	voices.setup(self)
 	save_menu = load("res://scripts/save_menu.gd").new()
 	save_menu.name = "SaveMenu"
 	save_menu.layer = 10
@@ -166,6 +171,8 @@ func _process(delta: float) -> void:
 	_update_light(clampf(acc / chunk_s, 0.0, 1.0) * chunk_s)
 	_update_hud()
 	toolbar.refresh()
+	if living and speed > 0.0:
+		voices.daily_tick()
 	if demo_dir != "":
 		_demo_frame()
 
@@ -258,6 +265,8 @@ func _check_outcomes() -> void:
 			message = "적용: %s" % JSON.stringify(r)
 			if float(r.get("cost", 0.0)) > 0.0:
 				message = "적용 · 비용 %s (다음 계절 예산에서 빠짐)" % won(float(r["cost"]))
+				if r.has("edge") and r.get("new_nodes") != null and voices and not save_menu.replaying:
+					voices.road(float(r["cost"]))
 		else:
 			message = "거부: %s" % r.get("reason", "")
 	n_outcomes = outs.size()
@@ -633,7 +642,7 @@ func _update_hud() -> void:
 	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기", "정책 영역 고르기"][tool]
 	if tool == Tool.ZONE:
 		tool_name += " (%s)" % (ZONE_LABELS[zone_i] if zone_i >= 0 else "지우기")
-	hud.text = "도구: %s\n도로 위 차량 %d대 · 오늘 도착 %d · 평균 이동 %.1f분\n%s" % [
+	hud.text = "도구: %s\n도로 위 차량 %d대 · 누적 도착 %d · 평균 이동 %.1f분\n%s" % [
 		tool_name, cur.size(), tr["arrived"], tr["mean_travel_s"] / 60.0, message]
 	top_bar.text = top_bar_text(day)
 
@@ -766,6 +775,8 @@ func _selftest() -> void:
 	if policy_panel.confirm_box.visible:
 		fails.append("정책 거부")
 	policy_panel.cancel()
+	if voices.items.size() < 2:
+		fails.append("시민 목소리")
 	policy_panel._tax(policy_panel.TAX_STEP * 2)
 	policy_panel._apply_tax()
 	if absf(world.tax_rate() - policy_panel.tax_rate) > 1e-9:
@@ -937,6 +948,10 @@ func _play_capture(path: String, seconds: float) -> void:
 		submit({"type": "plant_trees", "area": {"polygon": [
 			{"x": c.x - 200, "y": c.y - 200}, {"x": c.x + 200, "y": c.y - 200},
 			{"x": c.x + 200, "y": c.y + 200}, {"x": c.x - 200, "y": c.y + 200}]}})
+	if "--demo-season" in args:
+		season_panel.run_season()
+		world.step(int(float(view._arg(args, "--start-hour", "6.5")) * 36000))
+		after_jump()
 	if "--demo-policy" in args:
 		# 정책 메뉴 확인용: 가로수를 고르고 카메라 중심 300 m 사각형을 끈 상태(preview) 또는 적용 직후(apply)
 		await get_tree().create_timer(maxf(seconds - 2.0, 0.5)).timeout
