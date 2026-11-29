@@ -188,3 +188,29 @@ fn cash_drops_with_new_road_and_follows_season_balance() {
     assert!((r.budget.policy_cost - cost).abs() < 1.0);
     assert!((s.cash() - (start + r.budget.balance)).abs() < 1.0);
 }
+
+/// 3단계 #85: 보상금은 잔액에 바로 더해지고, 잘못된 금액·빈 이유는 거부된다.
+#[test]
+fn grant_adds_cash_and_rejects_bad_input() {
+    let mut s = Simulation::new(world(5.0));
+    let start = s.cash();
+    for (amount, reason) in [
+        (5e8, "목표 달성"),
+        (-1.0, "음수"),
+        (2e10, "너무 큼"),
+        (1e8, " "),
+    ] {
+        s.submit(Command::Grant {
+            amount,
+            reason: reason.into(),
+        });
+    }
+    s.step(0);
+    assert!((s.cash() - start - 5e8).abs() < 1.0);
+    let rejected = s
+        .outcomes
+        .iter()
+        .filter(|o| matches!(o.result, dongne_api::CommandResult::Rejected { .. }))
+        .count();
+    assert_eq!(rejected, 3);
+}

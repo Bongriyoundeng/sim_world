@@ -61,6 +61,7 @@ var toolbar: CanvasLayer
 var policy_panel: CanvasLayer
 var save_menu: CanvasLayer
 var voices: CanvasLayer
+var goals: CanvasLayer
 var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
 var dragging_pan := false
 
@@ -104,6 +105,10 @@ func _ready() -> void:
 	voices.name = "Voices"
 	view.add_child(voices)
 	voices.setup(self)
+	goals = load("res://scripts/goals.gd").new()
+	goals.name = "Goals"
+	view.add_child(goals)
+	goals.setup(self)
 	save_menu = load("res://scripts/save_menu.gd").new()
 	save_menu.name = "SaveMenu"
 	save_menu.layer = 10
@@ -133,6 +138,7 @@ func _ready() -> void:
 		if Engine.has_meta("dongne_load"):   # 불러오기: 저장한 게임과 같은 시각에 시작
 			start_hour = int(Engine.get_meta("dongne_load").get("start_tick", 234000)) / 36000.0
 		start_living(start_hour)
+		goals.new_season_goals()
 		save_menu.mark_start()
 		var testing := false
 		for a in ["--uitest", "--play-capture", "--capture", "--savetest", "--quit-after-replay"]:
@@ -777,6 +783,17 @@ func _selftest() -> void:
 	policy_panel.cancel()
 	if voices.items.size() < 2:
 		fails.append("시민 목소리")
+	# 계절 목표 (#85): 목표 두 개, 달성한 보고서로 판정하면 보상이 예산에 들어감
+	if goals.goals.size() != 2:
+		fails.append("계절 목표")
+	var cash2: float = world.cash()
+	var fake: Dictionary = season_panel.reports[-1].duplicate(true)
+	fake["satisfaction"]["mean"] = 100.0
+	for k in fake["satisfaction"]["factors"]:
+		fake["satisfaction"]["factors"][k] = 100.0
+	goals.evaluate(fake)
+	if absf(world.cash() - cash2 - goals.SAT_REWARD - goals.FACTOR_REWARD) > 1.0 or goals.done != 2:
+		fails.append("목표 보상")
 	policy_panel._tax(policy_panel.TAX_STEP * 2)
 	policy_panel._apply_tax()
 	if absf(world.tax_rate() - policy_panel.tax_rate) > 1e-9:
@@ -905,6 +922,12 @@ func _savetest() -> void:
 	for i in 16 * 3600 * 2:           # 자정을 넘겨 다음 날 주민 통행이 예약되게
 		_advance()
 	season_panel.run_season()
+	# 목표 달성 보상(grant 명령)도 저장·재생되는지: 달성한 보고서로 판정
+	var fake: Dictionary = season_panel.reports[-1].duplicate(true)
+	fake["satisfaction"]["mean"] = 100.0
+	for k in fake["satisfaction"]["factors"]:
+		fake["satisfaction"]["factors"][k] = 100.0
+	goals.evaluate(fake)
 	for i in 1 * 3600 * 2:
 		_advance()
 	var r: String = save_menu.save_game()
