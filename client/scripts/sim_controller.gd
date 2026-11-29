@@ -59,6 +59,7 @@ var cash_delta := 0.0
 var season_panel: Node
 var toolbar: CanvasLayer
 var policy_panel: CanvasLayer
+var save_menu: CanvasLayer
 var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
 var dragging_pan := false
 
@@ -98,6 +99,18 @@ func _ready() -> void:
 	policy_panel.name = "PolicyPanel"
 	view.add_child(policy_panel)
 	policy_panel.setup(self)
+	save_menu = load("res://scripts/save_menu.gd").new()
+	save_menu.name = "SaveMenu"
+	save_menu.layer = 10
+	view.add_child(save_menu)
+	save_menu.setup(self)
+	if "--savetest" in OS.get_cmdline_user_args():
+		save_menu.slot = "savetest"
+	if "--load" in OS.get_cmdline_user_args():   # 명령줄에서 슬롯 불러오기
+		save_menu.slot = view._arg(OS.get_cmdline_user_args(), "--load", "slot1")
+		var d: Dictionary = save_menu._read_save()
+		if not d.is_empty():
+			Engine.set_meta("dongne_load", d)
 
 	var args := OS.get_cmdline_user_args()
 	if "--selftest" in args:
@@ -111,7 +124,23 @@ func _ready() -> void:
 	elif "--season-capture" in args:
 		_season_capture(view._arg(args, "--season-capture", "season.png"), view._arg(args, "--layer", "heat"))
 	if not ("--selftest" in args or "--demo" in args or "--season-capture" in args or "--empty" in args):
-		start_living(float(view._arg(args, "--start-hour", "6.5")))
+		var start_hour := float(view._arg(args, "--start-hour", "6.5"))
+		if Engine.has_meta("dongne_load"):   # 불러오기: 저장한 게임과 같은 시각에 시작
+			start_hour = int(Engine.get_meta("dongne_load").get("start_tick", 234000)) / 36000.0
+		start_living(start_hour)
+		save_menu.mark_start()
+		var testing := false
+		for a in ["--uitest", "--play-capture", "--capture", "--savetest", "--quit-after-replay"]:
+			testing = testing or a in args
+		if save_menu.replay_pending():
+			if "--quit-after-replay" in args:
+				get_tree().quit(0 if save_menu.last_replay_ok else 1)
+			if Engine.has_meta("dongne_savetest"):
+				_savetest_check()
+		elif "--savetest" in args:
+			_savetest()
+		elif not testing:
+			save_menu.open_start_menu()
 	if "--play-capture" in args:
 		_play_capture(view._arg(args, "--play-capture", "play.png"), float(view._arg(args, "--play-seconds", "8")))
 
@@ -206,6 +235,7 @@ func _draw_vehicles(alpha: float) -> void:
 # ── 명령 ──────────────────────────────────────────────
 
 func submit(cmd: Dictionary) -> int:
+	save_menu.log_action({"a": "cmd", "c": cmd})   # 넣기 전 상태로 기록 (재생 비교용)
 	var id: int = world.submit(JSON.stringify(cmd))
 	if id < 0:
 		message = "명령 오류: " + world.last_error()
@@ -263,6 +293,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _key(k: Key) -> void:
+	if save_menu and save_menu.is_open():
+		if k == KEY_ESCAPE and not save_menu.is_start_menu:
+			save_menu.toggle_pause_menu()
+		return
 	if season_panel and season_panel.key(k):
 		return
 	match k:
@@ -286,7 +320,9 @@ func _key(k: Key) -> void:
 		KEY_F1:
 			toolbar.toggle_help()
 		KEY_T:
-			message = "무작위 차량 %d대" % world.add_random_trips(200, Time.get_ticks_msec(), 120.0)
+			var seed := Time.get_ticks_msec()
+			save_menu.log_action({"a": "random", "n": 200, "seed": seed, "w": 120.0})
+			message = "무작위 차량 %d대" % world.add_random_trips(200, seed, 120.0)
 		KEY_L:
 			light_follows_sim = not light_follows_sim
 			if not light_follows_sim:
@@ -299,10 +335,14 @@ func _key(k: Key) -> void:
 		KEY_P:
 			policy_panel.toggle()
 		KEY_ESCAPE:
-			road_start = null
-			marker.visible = false
-			policy_start = null
-			policy_panel.cancel()
+			# 하던 일이 있으면 그것만 취소하고, 없으면 일시정지 메뉴
+			if road_start != null or policy_start != null or tool == Tool.POLICY or not policy_panel.pending.is_empty():
+				road_start = null
+				marker.visible = false
+				policy_start = null
+				policy_panel.cancel()
+			else:
+				save_menu.toggle_pause_menu()
 
 
 func _set_tool(t: Tool) -> void:
@@ -327,6 +367,7 @@ func change_speed(d: int) -> void:
 
 
 func make_commute() -> void:
+	save_menu.log_action({"a": "commute"})
 	message = "출퇴근 통행: " + world.add_commute(2026)
 
 func _mouse_button(e: InputEventMouseButton) -> void:
@@ -597,17 +638,22 @@ func _update_hud() -> void:
 	top_bar.text = top_bar_text(day)
 
 
-## 정보 막대 한 줄 (3단계 #78). 만족도·탄소는 #79·#80에서 채운다.
-func top_bar_text(day_s: int) -> String:
+## "2026년 여름 3일". 계절 경계는 계절 진행 보고서 기준
+## (계절 진행을 낮에 누르면 그날을 마저 보내고 다음 날 시작한다).
+func top_bar_date() -> String:
 	var d: int = world.day()
-	# 계절 경계는 계절 진행 보고서 기준 (계절 진행을 낮에 누르면 그날을 마저 보내고 다음 날 시작한다)
 	var season := 0
 	var day_in := d + 1
 	var reps: Array = season_panel.reports if season_panel else []
 	if not reps.is_empty():
 		season = reps.size()
 		day_in = d - int(reps[-1]["first_day"]) - int(reps[-1]["days"]) + 1
-	var date := "%d년 %s %d일" % [2026 + season / 4, ["봄", "여름", "가을", "겨울"][season % 4], maxi(day_in, 1)]
+	return "%d년 %s %d일" % [2026 + season / 4, ["봄", "여름", "가을", "겨울"][season % 4], maxi(day_in, 1)]
+
+
+## 정보 막대 한 줄 (3단계 #78~#80).
+func top_bar_text(day_s: int) -> String:
+	var date := top_bar_date()
 	var spd := "멈춤" if SPEEDS[speed_i] == 0.0 else "×%d" % int(SPEEDS[speed_i])
 	var cash: float = world.cash()
 	if is_nan(shown_cash):
@@ -833,6 +879,45 @@ func _uitest(dir: String) -> void:
 		get_tree().quit(1)
 
 
+# ── 저장·불러오기 확인 (#84) ────────────────────────────
+
+## --savetest: 게임처럼 0.5초 단위로 진행하며 정책·도로·세율·계절 진행·자정 넘기기를 한 뒤 저장하고,
+## 장면을 새로 불러 재생한 상태 해시가 같은지 본다 → "SAVETEST_OK". `--savetest-shot <png>`면 불러온 화면 저장.
+func _savetest() -> void:
+	speed_i = 0
+	for i in 2 * 3600 * 2:            # 2시간
+		_advance()
+	submit({"type": "plant_trees", "area": {"polygon": [
+		{"x": -150, "y": -150}, {"x": 150, "y": -150}, {"x": 150, "y": 150}, {"x": -150, "y": 150}]}})
+	add_road(Vector2(-700, 700), Vector2(-600, 700))
+	submit({"type": "set_tax_rate", "property_tax_rate": 0.0025})
+	for i in 16 * 3600 * 2:           # 자정을 넘겨 다음 날 주민 통행이 예약되게
+		_advance()
+	season_panel.run_season()
+	for i in 1 * 3600 * 2:
+		_advance()
+	var r: String = save_menu.save_game()
+	Engine.set_meta("dongne_savetest", {"hash": world.state_hash(), "tick": world.tick(), "seasons": season_panel.reports.size()})
+	print("SAVETEST_SAVED ", r, " hash=", world.state_hash(), " tick=", world.tick())
+	save_menu.load_game()
+
+
+func _savetest_check() -> void:
+	var want: Dictionary = Engine.get_meta("dongne_savetest")
+	Engine.remove_meta("dongne_savetest")
+	var ok: bool = save_menu.last_replay_ok and world.state_hash() == want["hash"] and world.tick() == want["tick"] \
+		and season_panel.reports.size() == want["seasons"] and not save_menu.is_open()
+	print("%s hash=%s tick=%d %s" % ["SAVETEST_OK" if ok else "SAVETEST_FAIL", world.state_hash(), world.tick(), message])
+	var args := OS.get_cmdline_user_args()
+	if "--savetest-shot" in args:
+		if toolbar.help_panel.visible:
+			toolbar.toggle_help()
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(view._arg(args, "--savetest-shot", "load.png"))
+	get_tree().quit(0 if ok else 1)
+
+
 # ── 플레이 화면 캡처 (3단계 완료 기준: 실제 게임 화면) ──────────
 
 ## 보통 게임처럼 `seconds`초 동안 재생(기본 ×60)한 뒤 도움말을 닫고 화면을 저장한다.
@@ -862,6 +947,11 @@ func _play_capture(path: String, seconds: float) -> void:
 		if view._arg(args, "--demo-policy", "preview") == "apply":
 			policy_panel.apply_pending()
 		seconds = 1.5
+	if "--show-menu" in args:
+		if view._arg(args, "--show-menu", "start") == "start":
+			save_menu.open_start_menu()
+		else:
+			save_menu.toggle_pause_menu()
 	if "--layer" in args:
 		var names := {"congestion": 1, "heat": 2, "flood": 3, "satisfaction": 4}
 		season_panel.refresh_satisfaction()
