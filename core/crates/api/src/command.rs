@@ -66,6 +66,8 @@ pub enum Command {
     },
     /// 포켓 공원 (#41): 범위 안 차량 도로가 없는 셀을 공원 구역으로 바꾸고 포장을 걷어 낸다.
     PocketPark { area: ZoneArea },
+    /// 재산세 실효 세율을 바꾼다 (연, 0~0.05). 다음 계절 예산과 토지가치(세금 자본화)에 반영된다.
+    SetTaxRate { property_tax_rate: f64 },
     /// 투수성 포장 (#41): 범위 안 차량 도로가 지나는 셀 포장의 `share`만큼을 투수성 포장으로 바꾼다.
     PermeablePaving {
         area: ZoneArea,
@@ -183,6 +185,15 @@ mod tests {
                 share: Some(_)
             }
         ));
+        let tax = round_trip(include_str!(
+            "../../../../schema/commands/examples/set_tax_rate.json"
+        ));
+        assert_eq!(
+            tax,
+            Command::SetTaxRate {
+                property_tax_rate: 0.003
+            }
+        );
         // 기본값을 쓰는 짧은 형식
         let c: Command =
             serde_json::from_str(r#"{"type":"plant_trees","area":{"cells":[[1,2]]}}"#).unwrap();

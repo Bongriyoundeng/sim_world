@@ -206,7 +206,7 @@ impl Simulation {
             budget: {
                 let b = crate::economy::season_budget(
                     &self.world,
-                    &crate::economy::EconomyParams::default(),
+                    &self.economy,
                     std::mem::take(&mut self.policy_cost_pending),
                     self.calendar.debt,
                 );
