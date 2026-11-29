@@ -11,6 +11,8 @@ use crate::{Simulation, TICK_MS};
 pub const DAYS_PER_SEASON: u32 = 90;
 pub const SEASONS_PER_YEAR: u32 = 4;
 pub const DAY_TICKS: u64 = DAY_MS / TICK_MS;
+/// 시나리오 기본 시작 연도 (synthetic 시나리오 첫 연도)
+pub const DEFAULT_START_YEAR: u32 = 2026;
 
 /// 하루·계절 경계 기록.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +59,8 @@ pub struct SeasonReport {
     pub mean_commute_s: f64,
     /// 계절 재정 (#37)
     pub budget: crate::economy::SeasonBudget,
+    /// 기후 지표 (시나리오가 있을 때, #39·#40)
+    pub climate: Option<crate::climate::SeasonClimate>,
 }
 
 impl DayReport {
@@ -80,6 +84,7 @@ impl SeasonReport {
                 "policy_cost": self.budget.policy_cost, "balance": self.budget.balance,
                 "debt_after": self.budget.debt_after, "mean_land_value": self.budget.mean_land_value,
             },
+            "climate": self.climate.as_ref().map(crate::climate::SeasonClimate::to_json),
         })
     }
 }
@@ -193,6 +198,15 @@ impl Simulation {
                 self.calendar.debt = b.debt_after;
                 b
             },
+            climate: self.climate.as_ref().map(|sc| {
+                crate::climate::season_climate(
+                    &self.world,
+                    sc,
+                    self.start_year + season / SEASONS_PER_YEAR,
+                    season % SEASONS_PER_YEAR,
+                    &crate::heat::HeatParams::default(),
+                )
+            }),
             representative: rep,
         };
         self.calendar.seasons.push(report.clone());

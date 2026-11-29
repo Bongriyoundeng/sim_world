@@ -110,3 +110,17 @@ def test_density_car_share_and_season_budget():
     assert b["property_tax"] > 0 and b["road_upkeep"] > 0
     assert b["balance"] == b["property_tax"] - b["road_upkeep"] - b["policy_cost"]
 
+
+
+def test_climate_and_heat_from_python():
+    sim = dongne_core.Simulation.load(str(MAP))
+    h = sim.heat(33.0)
+    assert h["rows"] * h["cols"] == len(h["cells"]) == 2500
+    assert h["max_c"] > 33.0
+    scenario = json.loads((MAP.parents[1] / "schema" / "climate" / "examples" / "synthetic.json").read_text(encoding="utf-8"))
+    sim.set_climate(scenario)
+    spring = sim.run_season(seed=1, residents_per_cell=0)
+    summer = sim.run_season(seed=1, residents_per_cell=0)
+    assert spring["climate"]["heat_typical"] is None
+    assert summer["climate"]["heat_typical"]["tmax_c"] == 31.0
+    assert summer["climate"]["heat_events"][0]["heat"]["heat_burden"] > 0

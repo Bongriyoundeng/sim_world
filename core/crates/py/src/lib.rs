@@ -234,6 +234,39 @@ impl Simulation {
         )
     }
 
+    /// 기후 시나리오(schema/climate 형식, JSON 문자열·dict)를 넣는다. 이후 계절 보고서에 `climate`가 붙는다.
+    #[pyo3(signature = (scenario, start_year = None))]
+    fn set_climate(
+        &mut self,
+        py: Python<'_>,
+        scenario: &Bound<'_, PyAny>,
+        start_year: Option<u32>,
+    ) -> PyResult<()> {
+        let s: dongne_sim_core::climate::ClimateScenario =
+            serde_json::from_str(&to_json(py, scenario)?)
+                .map_err(|e| PyValueError::new_err(format!("기후 시나리오: {e}")))?;
+        s.validate().map_err(PyValueError::new_err)?;
+        if let Some(y) = start_year {
+            self.inner.start_year = y;
+        }
+        self.inner.climate = Some(s);
+        Ok(())
+    }
+
+    /// 그날 최고기온 `tmax_c`의 폭염 격자 dict (요약 + `cells`: 행 0 = 북쪽, 행 우선 셀 기온).
+    fn heat(&self, py: Python<'_>, tmax_c: f64) -> PyResult<Py<PyAny>> {
+        let h = dongne_sim_core::heat::heat(
+            &self.inner.world,
+            tmax_c,
+            &dongne_sim_core::heat::HeatParams::default(),
+        );
+        let mut v = h.summary_json();
+        v["rows"] = h.rows.into();
+        v["cols"] = h.cols.into();
+        v["cells"] = h.cell_c.clone().into();
+        from_json(py, &v)
+    }
+
     /// 지금 상태를 dict로 (schema/snapshots 형식). vehicles=False면 차량 목록을 뺀다.
     #[pyo3(signature = (vehicles = true))]
     fn snapshot(&self, py: Python<'_>, vehicles: bool) -> PyResult<Py<PyAny>> {

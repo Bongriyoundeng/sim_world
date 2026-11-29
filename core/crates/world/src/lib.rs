@@ -7,6 +7,7 @@ pub use dongne_api::Manifest;
 
 pub mod buildings;
 pub mod land_use;
+pub mod rasters;
 pub mod road_graph;
 pub mod zones;
 pub use buildings::Building;
@@ -21,6 +22,7 @@ pub enum LoadError {
     UnsupportedVersion(u32),
     MissingAttribution,
     Roads(GraphError),
+    Raster(String),
 }
 
 impl fmt::Display for LoadError {
@@ -31,6 +33,7 @@ impl fmt::Display for LoadError {
             LoadError::UnsupportedVersion(v) => write!(f, "지원하지 않는 format_version: {v}"),
             LoadError::MissingAttribution => write!(f, "manifest.json에 attribution(출처)이 없음"),
             LoadError::Roads(e) => write!(f, "{e}"),
+            LoadError::Raster(e) => write!(f, "격자 파일 오류: {e}"),
         }
     }
 }
@@ -50,6 +53,10 @@ pub struct World {
     pub zones: ZoneMap,
     /// `buildings.geojson`의 건물. 파일이 없으면 비어 있다.
     pub buildings: Vec<Building>,
+    /// landcover.png (manifest에 `landcover`가 있을 때). 폭염·침수 모델 입력
+    pub landcover: Option<rasters::LandCover>,
+    /// terrain.png 고도 (m). 침수 모델 입력
+    pub terrain: Option<rasters::Grid<f32>>,
 }
 
 /// `manifest.json` 문자열을 검증해 읽는다.
@@ -88,11 +95,32 @@ pub fn load_map(dir: &Path) -> Result<World, LoadError> {
     } else {
         Vec::new()
     };
+    let landcover = match &manifest.landcover {
+        Some(lc) if dir.join(&lc.file).exists() => Some(
+            rasters::load_landcover(&dir.join(&lc.file), lc.scale).map_err(LoadError::Raster)?,
+        ),
+        _ => None,
+    };
+    let terrain_path = dir.join(&manifest.terrain.file);
+    let terrain = if terrain_path.exists() {
+        Some(
+            rasters::load_terrain(
+                &terrain_path,
+                manifest.terrain.min_elevation_m,
+                manifest.terrain.max_elevation_m,
+            )
+            .map_err(LoadError::Raster)?,
+        )
+    } else {
+        None
+    };
     Ok(World {
         manifest,
         road_graph,
         zones,
         buildings,
+        landcover,
+        terrain,
     })
 }
 
