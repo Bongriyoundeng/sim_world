@@ -20,7 +20,7 @@ extends Node
 ##   --season-capture <png>   봄·여름 두 계절을 진행하고 `--layer heat|flood|congestion` 레이어와
 ##                            지표 패널을 띄운 화면을 저장 (화면 필요)
 
-enum Tool { VIEW, ROAD, REMOVE, ZONE }
+enum Tool { VIEW, ROAD, REMOVE, ZONE, POLICY }
 
 const ZONE_NAMES := ["residential", "commercial", "office", "park"]
 const ZONE_LABELS := ["주거", "상업", "업무", "공원"]
@@ -52,8 +52,16 @@ var vehicles_mm: MultiMeshInstance3D
 var zones_node: MeshInstance3D
 var marker: MeshInstance3D
 var hud: Label
+var top_bar: RichTextLabel
+var shown_cash := NAN    # 잔액이 바뀌면 잠깐 색으로 알린다
+var cash_flash := 0.0
+var cash_delta := 0.0
 var season_panel: Node
 var toolbar: CanvasLayer
+var policy_panel: CanvasLayer
+var save_menu: CanvasLayer
+var voices: CanvasLayer
+var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
 var dragging_pan := false
 
 var cam_target := Vector3(0, 0, -60)
@@ -65,6 +73,9 @@ var light_follows_sim := false   # 처음에는 낮(시작 시각) 조명. L로 
 var season_i := 1
 
 var demo_dir := ""
+var living := false     # 건물 주민의 하루 통행을 날마다 예약 (3단계 #77)
+var living_day := -1
+var city := {}          # 마지막 건물 수요 요약: residents·workers·trips
 var demo_frames := 0
 var demo_total := 180
 
@@ -86,6 +97,26 @@ func _ready() -> void:
 	toolbar.name = "Toolbar"
 	view.add_child(toolbar)
 	toolbar.setup(self)
+	policy_panel = load("res://scripts/policy_panel.gd").new()
+	policy_panel.name = "PolicyPanel"
+	view.add_child(policy_panel)
+	policy_panel.setup(self)
+	voices = load("res://scripts/voices.gd").new()
+	voices.name = "Voices"
+	view.add_child(voices)
+	voices.setup(self)
+	save_menu = load("res://scripts/save_menu.gd").new()
+	save_menu.name = "SaveMenu"
+	save_menu.layer = 10
+	view.add_child(save_menu)
+	save_menu.setup(self)
+	if "--savetest" in OS.get_cmdline_user_args():
+		save_menu.slot = "savetest"
+	if "--load" in OS.get_cmdline_user_args():   # 명령줄에서 슬롯 불러오기
+		save_menu.slot = view._arg(OS.get_cmdline_user_args(), "--load", "slot1")
+		var d: Dictionary = save_menu._read_save()
+		if not d.is_empty():
+			Engine.set_meta("dongne_load", d)
 
 	var args := OS.get_cmdline_user_args()
 	if "--selftest" in args:
@@ -98,6 +129,26 @@ func _ready() -> void:
 		_uitest(view._arg(args, "--uitest", "uitest"))
 	elif "--season-capture" in args:
 		_season_capture(view._arg(args, "--season-capture", "season.png"), view._arg(args, "--layer", "heat"))
+	if not ("--selftest" in args or "--demo" in args or "--season-capture" in args or "--empty" in args):
+		var start_hour := float(view._arg(args, "--start-hour", "6.5"))
+		if Engine.has_meta("dongne_load"):   # 불러오기: 저장한 게임과 같은 시각에 시작
+			start_hour = int(Engine.get_meta("dongne_load").get("start_tick", 234000)) / 36000.0
+		start_living(start_hour)
+		save_menu.mark_start()
+		var testing := false
+		for a in ["--uitest", "--play-capture", "--capture", "--savetest", "--quit-after-replay"]:
+			testing = testing or a in args
+		if save_menu.replay_pending():
+			if "--quit-after-replay" in args:
+				get_tree().quit(0 if save_menu.last_replay_ok else 1)
+			if Engine.has_meta("dongne_savetest"):
+				_savetest_check()
+		elif "--savetest" in args:
+			_savetest()
+		elif not testing:
+			save_menu.open_start_menu()
+	if "--play-capture" in args:
+		_play_capture(view._arg(args, "--play-capture", "play.png"), float(view._arg(args, "--play-seconds", "8")))
 
 
 # ── 진행과 보간 ──────────────────────────────────────────
@@ -121,6 +172,8 @@ func _process(delta: float) -> void:
 	_update_light(clampf(acc / chunk_s, 0.0, 1.0) * chunk_s)
 	_update_hud()
 	toolbar.refresh()
+	if living and speed > 0.0:
+		voices.daily_tick()
 	if demo_dir != "":
 		_demo_frame()
 
@@ -128,13 +181,43 @@ func _process(delta: float) -> void:
 func _advance() -> void:
 	prev = cur
 	world.step(CHUNK_TICKS)
+	if living and world.day() != living_day:
+		_schedule_day()
 	cur = _fetch_positions()
 	if pending_cmds > 0:
 		_check_outcomes()
 
 
+## 살아 있는 동네 (#77): 실제 건물의 주민·종사자가 날마다 출퇴근·방문한다.
+## 자정(지금 날짜)에 그날 통행을 예약하고 `start_hour`시까지 빨리 진행해 그 시각부터 보여 준다.
+func start_living(start_hour: float) -> void:
+	living = true
+	world.set_building_demand(true)
+	_schedule_day()
+	var target := int(world.day() * 864000 + start_hour * 36000)
+	if target > world.tick():
+		world.step(target - world.tick())
+	after_jump()
+	message = "%s 주민 %d명 · 일자리 %d개 · 오늘 차량 통행 %d건" % [
+		"평택시" if view.extent.x > 5000 else "평택역 원도심",
+		int(city.get("residents", 0)), int(city.get("workers", 0)), int(city.get("trips", 0))]
+	# 큰 맵은 표본으로 돌린다: 화면의 차 한 대가 여러 사람 (ADR 0009)
+	var share: float = world.demand_sample()
+	if share < 1.0:
+		message += " (차 1대 = %d명)" % roundi(1.0 / share)
+
+
+func _schedule_day() -> void:
+	living_day = world.day()
+	var r = JSON.parse_string(world.add_building_demand(2026 + living_day))
+	if r is Dictionary:
+		city = r
+
+
 ## 계절 진행처럼 시계가 크게 건너뛴 뒤 차량 위치를 새로 읽는다 (보간 없이).
 func after_jump() -> void:
+	if living and world.day() != living_day:
+		_schedule_day()
 	cur = _fetch_positions()
 	prev = cur
 	acc = 0.0
@@ -165,6 +248,7 @@ func _draw_vehicles(alpha: float) -> void:
 # ── 명령 ──────────────────────────────────────────────
 
 func submit(cmd: Dictionary) -> int:
+	save_menu.log_action({"a": "cmd", "c": cmd})   # 넣기 전 상태로 기록 (재생 비교용)
 	var id: int = world.submit(JSON.stringify(cmd))
 	if id < 0:
 		message = "명령 오류: " + world.last_error()
@@ -185,6 +269,10 @@ func _check_outcomes() -> void:
 			roads_changed = roads_changed or r.has("edge")
 			zones_changed = zones_changed or r.has("cells")
 			message = "적용: %s" % JSON.stringify(r)
+			if float(r.get("cost", 0.0)) > 0.0:
+				message = "적용 · 비용 %s (다음 계절 예산에서 빠짐)" % won(float(r["cost"]))
+				if r.has("edge") and r.get("new_nodes") != null and voices and not save_menu.replaying:
+					voices.road(float(r["cost"]))
 		else:
 			message = "거부: %s" % r.get("reason", "")
 	n_outcomes = outs.size()
@@ -213,9 +301,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pan_by_drag(event.position, event.relative)
 		elif painting:
 			_paint(event.position)
+		elif policy_start != null:
+			var p = pick(event.position)
+			if p != null:
+				policy_panel.show_rect(policy_start, p)
 
 
 func _key(k: Key) -> void:
+	if save_menu and save_menu.is_open():
+		if k == KEY_ESCAPE and not save_menu.is_start_menu:
+			save_menu.toggle_pause_menu()
+		return
 	if season_panel and season_panel.key(k):
 		return
 	match k:
@@ -239,7 +335,9 @@ func _key(k: Key) -> void:
 		KEY_F1:
 			toolbar.toggle_help()
 		KEY_T:
-			message = "무작위 차량 %d대" % world.add_random_trips(200, Time.get_ticks_msec(), 120.0)
+			var seed := Time.get_ticks_msec()
+			save_menu.log_action({"a": "random", "n": 200, "seed": seed, "w": 120.0})
+			message = "무작위 차량 %d대" % world.add_random_trips(200, seed, 120.0)
 		KEY_L:
 			light_follows_sim = not light_follows_sim
 			if not light_follows_sim:
@@ -249,9 +347,17 @@ func _key(k: Key) -> void:
 			season_i = (season_i + 1) % 4
 			view.sky.set_season(view.sky.SEASON_ORDER[season_i])
 			message = "계절: " + ["봄", "여름", "가을", "겨울"][season_i]
+		KEY_P:
+			policy_panel.toggle()
 		KEY_ESCAPE:
-			road_start = null
-			marker.visible = false
+			# 하던 일이 있으면 그것만 취소하고, 없으면 일시정지 메뉴
+			if road_start != null or policy_start != null or tool == Tool.POLICY or not policy_panel.pending.is_empty():
+				road_start = null
+				marker.visible = false
+				policy_start = null
+				policy_panel.cancel()
+			else:
+				save_menu.toggle_pause_menu()
 
 
 func _set_tool(t: Tool) -> void:
@@ -276,6 +382,7 @@ func change_speed(d: int) -> void:
 
 
 func make_commute() -> void:
+	save_menu.log_action({"a": "commute"})
 	message = "출퇴근 통행: " + world.add_commute(2026)
 
 func _mouse_button(e: InputEventMouseButton) -> void:
@@ -290,6 +397,11 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 			dragging_pan = false
 			if painting:
 				_finish_paint()
+			if policy_start != null:
+				var end = pick(e.position)
+				if end != null and (end - policy_start).length() > 10.0:
+					policy_panel.on_rect(policy_start, end)
+				policy_start = null
 			return
 		if tool == Tool.VIEW:
 			dragging_pan = true      # 보기 도구에서는 왼쪽 끌기로 지도를 옮긴다
@@ -313,6 +425,8 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 					submit({"type": "remove_road", "edge": edge})
 				else:
 					message = "20 m 안에 도로가 없음"
+			Tool.POLICY:
+				policy_start = p
 			Tool.ZONE:
 				painting = true
 				paint_cells = {}
@@ -492,11 +606,31 @@ func rebuild_zones() -> void:
 func _make_hud() -> void:
 	var layer := CanvasLayer.new()
 	view.add_child(layer)
+	# 화면 위 정보 막대 (3단계 #78): 날짜·시각·속도, 인구, 예산 잔액, 만족도, 탄소
+	var bar := PanelContainer.new()
+	bar.anchor_right = 1.0
+	bar.offset_bottom = 40
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.12, 0.16, 0.88)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	bar.add_theme_stylebox_override("panel", sb)
+	layer.add_child(bar)
+	top_bar = RichTextLabel.new()
+	top_bar.bbcode_enabled = true
+	top_bar.fit_content = true
+	top_bar.scroll_active = false
+	top_bar.autowrap_mode = TextServer.AUTOWRAP_OFF
+	top_bar.add_theme_font_size_override("normal_font_size", 17)
+	top_bar.add_theme_font_size_override("bold_font_size", 17)
+	bar.add_child(top_bar)
 	var panel := PanelContainer.new()
-	panel.position = Vector2(12, 12)
+	panel.position = Vector2(12, 50)
 	layer.add_child(panel)
 	hud = Label.new()
-	hud.add_theme_font_size_override("font_size", 18)
+	hud.add_theme_font_size_override("font_size", 16)
 	panel.add_child(hud)
 
 
@@ -512,12 +646,77 @@ func _update_hud() -> void:
 	var t: float = world.time_s()
 	var day := int(t) % 86400
 	var tr: Dictionary = JSON.parse_string(world.traffic_json())
-	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기"][tool]
+	var tool_name: String = ["보기", "도로 그리기", "도로 삭제", "구역 칠하기", "정책 영역 고르기"][tool]
 	if tool == Tool.ZONE:
 		tool_name += " (%s)" % (ZONE_LABELS[zone_i] if zone_i >= 0 else "지우기")
-	hud.text = "%02d:%02d  ×%d  |  도구: %s\n차량 %d대 · 도로 위 %d대 · 도착 %d · 평균 통근 %.0f초\n%s" % [
-		day / 3600, (day % 3600) / 60, int(SPEEDS[speed_i]), tool_name,
-		tr["vehicles"], cur.size(), tr["arrived"], tr["mean_travel_s"], message]
+	hud.text = "도구: %s\n도로 위 차량 %d대 · 누적 도착 %d · 평균 이동 %.1f분\n%s" % [
+		tool_name, cur.size(), tr["arrived"], tr["mean_travel_s"] / 60.0, message]
+	top_bar.text = top_bar_text(day)
+
+
+## "2026년 여름 3일". 계절 경계는 계절 진행 보고서 기준
+## (계절 진행을 낮에 누르면 그날을 마저 보내고 다음 날 시작한다).
+func top_bar_date() -> String:
+	var d: int = world.day()
+	var season := 0
+	var day_in := d + 1
+	var reps: Array = season_panel.reports if season_panel else []
+	if not reps.is_empty():
+		season = reps.size()
+		day_in = d - int(reps[-1]["first_day"]) - int(reps[-1]["days"]) + 1
+	return "%d년 %s %d일" % [2026 + season / 4, ["봄", "여름", "가을", "겨울"][season % 4], maxi(day_in, 1)]
+
+
+## 정보 막대 한 줄 (3단계 #78~#80).
+func top_bar_text(day_s: int) -> String:
+	var date := top_bar_date()
+	var spd := "멈춤" if SPEEDS[speed_i] == 0.0 else "×%d" % int(SPEEDS[speed_i])
+	var cash: float = world.cash()
+	if is_nan(shown_cash):
+		shown_cash = cash
+	elif absf(cash - shown_cash) > 1.0:
+		cash_delta = cash - shown_cash
+		shown_cash = cash
+		cash_flash = 3.0
+	var cash_col := "#ffffff" if cash >= 0.0 else "#ff7a6a"
+	var cash_txt := "[color=%s]%s[/color]" % [cash_col, won(cash)]
+	if cash_flash > 0.0:
+		cash_flash -= get_process_delta_time()
+		cash_txt += " [color=%s](%s%s)[/color]" % ["#7dff8a" if cash_delta > 0 else "#ffb36a", "+" if cash_delta > 0 else "−", won(absf(cash_delta))]
+	var pop := "—"
+	if living:
+		pop = "%s명" % thousands(int(city.get("residents", 0)))
+	var sat_txt := "[color=#aaaaaa]—[/color]"
+	var sat: Dictionary = season_panel.sat if season_panel else {}
+	if not sat.is_empty() and float(sat.get("residents", 0.0)) > 0.0:
+		var m := float(sat["mean"])
+		var col := "#7dff8a" if m >= 70.0 else ("#ffd35a" if m >= 50.0 else "#ff7a6a")
+		sat_txt = "[color=%s]%.0f점[/color]" % [col, m]
+	var co2_txt := "[color=#aaaaaa]—[/color]"
+	var cb: Dictionary = season_panel.carbon if season_panel else {}
+	if not cb.is_empty():
+		co2_txt = "%s t/일 [color=#bbbbbb](교통 %.1f t)[/color]" % [thousands(int(round(float(cb["total_t"])))), float(cb["traffic_t"])]
+	return "[b]%s  %02d:%02d[/b]  %s    인구 [b]%s[/b]    일자리 %s    예산 %s    만족도 %s    탄소 %s" % [
+		date, day_s / 3600, (day_s % 3600) / 60, spd, pop,
+		thousands(int(city.get("workers", 0))) if living else "—", cash_txt, sat_txt, co2_txt]
+
+
+## 원 → "12.3억 원" (1억 미만은 "3,400만 원").
+static func won(v: float) -> String:
+	var a := absf(v)
+	var sign := "−" if v < 0.0 else ""
+	if a >= 1e8:
+		return "%s%.1f억 원" % [sign, a / 1e8]
+	return "%s%s만 원" % [sign, thousands(int(a / 1e4))]
+
+
+static func thousands(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return ("-" if n < 0 else "") + s + out
 
 
 # ── 자체 확인 (헤드리스) ───────────────────────────────
@@ -533,9 +732,15 @@ func _selftest() -> void:
 		fails.append("구역 표시")
 
 	var f: Vector2 = view.focus
+	var cash0: float = world.cash()
 	var id := add_road(f + Vector2(-700, 700), f + Vector2(-600, 700))
 	if id < 0 or world.road_count() != roads0 + 1:
 		fails.append("도로 그리기")
+	if not world.cash() < cash0:
+		fails.append("도로 건설비 차감")
+	_update_hud()
+	if "예산" not in top_bar.text or "억 원" not in top_bar.text:
+		fails.append("정보 막대")
 
 	var edge: int = world.nearest_edge(f + Vector2(-650, 700), 5.0)
 	submit({"type": "remove_road", "edge": edge})
@@ -559,6 +764,31 @@ func _selftest() -> void:
 		fails.append("차량 표시")
 
 	season_panel.selftest(fails)
+
+	# 정책 메뉴 (#82): 미리 보기 → 적용 → 예산 차감·변화 표시, 거부 대상은 확인 상자를 띄우지 않음
+	policy_panel.toggle()
+	policy_panel._pick("plant_trees")
+	if tool != Tool.POLICY:
+		fails.append("정책 도구")
+	policy_panel.on_rect(Vector2(-150, -150), Vector2(150, 150))
+	var cash1: float = world.cash()
+	var cost := float(policy_panel.pending.get("cost", 0.0))
+	if not policy_panel.confirm_box.visible or cost <= 0.0:
+		fails.append("정책 미리 보기")
+	policy_panel.apply_pending()
+	if absf(cash1 - world.cash() - cost) > 1.0 or not policy_panel.float_label.visible:
+		fails.append("정책 적용·변화 표시")
+	policy_panel._pick("pocket_park")
+	policy_panel.on_rect(Vector2(-745, -745), Vector2(-744, -744))   # 너무 작은 영역
+	if policy_panel.confirm_box.visible:
+		fails.append("정책 거부")
+	policy_panel.cancel()
+	if voices.items.size() < 2:
+		fails.append("시민 목소리")
+	policy_panel._tax(policy_panel.TAX_STEP * 2)
+	policy_panel._apply_tax()
+	if absf(world.tax_rate() - policy_panel.tax_rate) > 1e-9:
+		fails.append("세율 적용")
 
 	if fails.is_empty():
 		print("SELFTEST_OK roads=%d zones=%d vehicles_on_road=%d moved=%d seasons=%d day=%d" % [
@@ -666,6 +896,106 @@ func _uitest(dir: String) -> void:
 	else:
 		printerr("UITEST_FAIL ", fails)
 		get_tree().quit(1)
+
+
+# ── 저장·불러오기 확인 (#84) ────────────────────────────
+
+## --savetest: 게임처럼 0.5초 단위로 진행하며 정책·도로·세율·계절 진행·자정 넘기기를 한 뒤 저장하고,
+## 장면을 새로 불러 재생한 상태 해시가 같은지 본다 → "SAVETEST_OK". `--savetest-shot <png>`면 불러온 화면 저장.
+func _savetest() -> void:
+	speed_i = 0
+	for i in 2 * 3600 * 2:            # 2시간
+		_advance()
+	submit({"type": "plant_trees", "area": {"polygon": [
+		{"x": -150, "y": -150}, {"x": 150, "y": -150}, {"x": 150, "y": 150}, {"x": -150, "y": 150}]}})
+	add_road(Vector2(-700, 700), Vector2(-600, 700))
+	submit({"type": "set_tax_rate", "property_tax_rate": 0.0025})
+	for i in 16 * 3600 * 2:           # 자정을 넘겨 다음 날 주민 통행이 예약되게
+		_advance()
+	season_panel.run_season()
+	for i in 1 * 3600 * 2:
+		_advance()
+	var r: String = save_menu.save_game()
+	Engine.set_meta("dongne_savetest", {"hash": world.state_hash(), "tick": world.tick(), "seasons": season_panel.reports.size()})
+	print("SAVETEST_SAVED ", r, " hash=", world.state_hash(), " tick=", world.tick())
+	save_menu.load_game()
+
+
+func _savetest_check() -> void:
+	var want: Dictionary = Engine.get_meta("dongne_savetest")
+	Engine.remove_meta("dongne_savetest")
+	var ok: bool = save_menu.last_replay_ok and world.state_hash() == want["hash"] and world.tick() == want["tick"] \
+		and season_panel.reports.size() == want["seasons"] and not save_menu.is_open()
+	print("%s hash=%s tick=%d %s" % ["SAVETEST_OK" if ok else "SAVETEST_FAIL", world.state_hash(), world.tick(), message])
+	var args := OS.get_cmdline_user_args()
+	if "--savetest-shot" in args:
+		if toolbar.help_panel.visible:
+			toolbar.toggle_help()
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(view._arg(args, "--savetest-shot", "load.png"))
+	get_tree().quit(0 if ok else 1)
+
+
+# ── 플레이 화면 캡처 (3단계 완료 기준: 실제 게임 화면) ──────────
+
+## 보통 게임처럼 `seconds`초 동안 재생(기본 ×60)한 뒤 도움말을 닫고 화면을 저장한다.
+## `--cam x,z,거리` 로 카메라 위치를 고를 수 있다. 출력: "PLAY_CAPTURE <png> ok fps=… vehicles=…"
+func _play_capture(path: String, seconds: float) -> void:
+	var args := OS.get_cmdline_user_args()
+	if "--cam" in args:
+		var c: PackedStringArray = view._arg(args, "--cam", "0,0,1600").split(",")
+		cam_target = Vector3(float(c[0]), 0, float(c[1]))
+		cam_dist = float(c[2])
+		_apply_camera()
+	if toolbar.help_panel.visible:
+		toolbar.toggle_help()
+	if "--demo-trees" in args:
+		# 만족도 확인용: 카메라 중심 400 m 사방에 가로수를 심는다 (정책 전·후 비교 캡처)
+		var c := Vector2(cam_target.x, -cam_target.z)
+		submit({"type": "plant_trees", "area": {"polygon": [
+			{"x": c.x - 200, "y": c.y - 200}, {"x": c.x + 200, "y": c.y - 200},
+			{"x": c.x + 200, "y": c.y + 200}, {"x": c.x - 200, "y": c.y + 200}]}})
+	if "--demo-season" in args:
+		season_panel.run_season()
+		world.step(int(float(view._arg(args, "--start-hour", "6.5")) * 36000))
+		after_jump()
+	if "--demo-policy" in args:
+		# 정책 메뉴 확인용: 가로수를 고르고 카메라 중심 300 m 사각형을 끈 상태(preview) 또는 적용 직후(apply)
+		await get_tree().create_timer(maxf(seconds - 2.0, 0.5)).timeout
+		var c := Vector2(cam_target.x, -cam_target.z)
+		policy_panel.toggle()
+		policy_panel._pick(view._arg(args, "--policy-kind", "plant_trees"))
+		policy_panel.on_rect(c + Vector2(-150, -150), c + Vector2(150, 150))
+		if view._arg(args, "--demo-policy", "preview") == "apply":
+			policy_panel.apply_pending()
+		seconds = 1.5
+	if "--show-menu" in args:
+		if view._arg(args, "--show-menu", "start") == "start":
+			save_menu.open_start_menu()
+		else:
+			save_menu.toggle_pause_menu()
+	if "--layer" in args:
+		var names := {"congestion": 1, "heat": 2, "flood": 3, "satisfaction": 4}
+		season_panel.refresh_satisfaction()
+		season_panel.set_layer(names.get(view._arg(args, "--layer", "satisfaction"), 4))
+	if "--demo-road" in args:
+		# 정보 막대 확인용: 화면 가운데 근처에 도로 하나를 놓아 잔액이 줄어드는 것을 보인다
+		await get_tree().create_timer(maxf(seconds - 1.5, 0.5)).timeout
+		var c := Vector2(cam_target.x, -cam_target.z)
+		var t0 := Time.get_ticks_msec()
+		add_road(c + Vector2(-120, -40), c + Vector2(120, -40))
+		print("ROAD_APPLY_MS %d" % (Time.get_ticks_msec() - t0))
+		await get_tree().create_timer(1.0).timeout
+	else:
+		await get_tree().create_timer(seconds).timeout
+	var fps := Engine.get_frames_per_second()
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	var err := get_viewport().get_texture().get_image().save_png(path)
+	print("PLAY_CAPTURE %s %s fps=%d vehicles=%d time=%.0fs" % [
+		path, "ok" if err == OK else "error %d" % err, fps, cur.size(), world.time_s()])
+	get_tree().quit(0 if err == OK else 1)
 
 
 # ── 계절 화면 캡처 ─────────────────────────────────────

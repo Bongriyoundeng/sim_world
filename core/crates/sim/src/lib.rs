@@ -7,6 +7,7 @@ use dongne_world::road_graph::is_vehicle_road;
 use dongne_world::World;
 
 pub mod building_demand;
+pub mod carbon;
 pub mod climate;
 pub mod demand;
 pub mod economy;
@@ -14,6 +15,7 @@ pub mod flood;
 pub mod hash;
 pub mod heat;
 pub mod policy;
+pub mod satisfaction;
 pub mod season;
 pub mod snapshot;
 pub mod traffic;
@@ -41,6 +43,17 @@ pub const MAX_PROPERTY_TAX_RATE: f64 = 0.05;
 /// 새 도로의 최소 길이 (m, 가정).
 pub const MIN_ROAD_LENGTH_M: f64 = 1.0;
 
+/// 정책 미리 보기 결과 (`Simulation::preview`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolicyPreview {
+    /// 바뀔 셀 수
+    pub cells: u32,
+    /// 비용 (원, 다음 계절 예산에서 빠짐)
+    pub cost: f64,
+    /// 계절 재산세 변화 (원): 세율이나 토지가치(공원 등)가 바뀌어서
+    pub property_tax_change: f64,
+}
+
 /// 시뮬레이션 상태.
 #[derive(Debug)]
 pub struct Simulation {
@@ -61,6 +74,9 @@ pub struct Simulation {
     pub policy_cost_pending: f64,
     /// 기후 정책 계수 (#41)
     pub policy: policy::PolicyParams,
+    /// true면 하루 수요(`add_day_demand_at`)에 건물 기반 출퇴근·방문 통행(#36)을 더한다.
+    /// 게임 클라이언트가 켠다 (3단계 #77). 기본값 false는 1·2단계 시나리오와 같은 결과를 낸다
+    pub building_demand: bool,
     /// 경제 계수 (#37). 세율은 `set_tax_rate` 명령으로 바뀐다
     pub economy: economy::EconomyParams,
 }
@@ -79,12 +95,26 @@ impl Simulation {
             climate: None,
             start_year: season::DEFAULT_START_YEAR,
             policy_cost_pending: 0.0,
+            building_demand: false,
             policy: policy::PolicyParams::default(),
             economy: economy::EconomyParams::default(),
         }
     }
 
     /// 지금까지 진행한 틱 수.
+    /// 지금 쓸 수 있는 예산 잔액 (원): 시작 자금 + 지난 계절 수지 합 − 아직 계절에 반영하지 않은 공사·정책 비용.
+    /// 음수면 빚이다 (3단계 #78).
+    pub fn cash(&self) -> f64 {
+        self.economy.starting_cash
+            + self
+                .calendar
+                .seasons
+                .iter()
+                .map(|s| s.budget.balance)
+                .sum::<f64>()
+            - self.policy_cost_pending
+    }
+
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -154,6 +184,11 @@ impl Simulation {
                 let na = node(a, g);
                 let nb = node(b, g);
                 let edge = g.add_edge(na, nb, highway, *lanes, *oneway);
+                let e = &g.edges[edge as usize];
+                let lanes_total = (e.lanes_forward + e.lanes_backward) as f64;
+                // 건설비는 정책 비용처럼 다음 계절 예산에서 빠진다 (가정, 3단계 #78)
+                let cost = length / 1000.0 * lanes_total * self.economy.road_build_cost_per_lane_km;
+                self.policy_cost_pending += cost;
                 self.traffic.sync(&self.world.road_graph);
                 let rerouted = self.traffic.reroute(None);
                 Ok(CommandResult::Applied {
@@ -161,7 +196,7 @@ impl Simulation {
                     new_nodes,
                     cells: 0,
                     rerouted,
-                    cost: 0.0,
+                    cost,
                 })
             }
             Command::RemoveRoad { edge } => {
@@ -215,6 +250,44 @@ impl Simulation {
                 })
             }
         }
+    }
+
+    /// 정책 명령을 적용하지 않고 결과만 미리 본다 (3단계 #82 정책 메뉴의 비용 미리 보기).
+    /// 세계를 복사해 같은 정책 함수를 부르므로 실제 적용과 셀 수·비용이 같다.
+    pub fn preview(&self, command: &Command) -> Result<PolicyPreview, String> {
+        let mut w = self.world.clone();
+        let (cells, cost) = match command {
+            Command::PlantTrees { area, canopy } => {
+                policy::plant_trees(&mut w, area, *canopy, &self.policy)?
+            }
+            Command::PocketPark { area } => {
+                policy::pocket_park(&mut w, area, &self.policy, &self.economy)?
+            }
+            Command::PermeablePaving { area, share } => {
+                policy::permeable_paving(&mut w, area, *share, &self.policy)?
+            }
+            Command::SetTaxRate { property_tax_rate } => {
+                let r = *property_tax_rate;
+                if !(r.is_finite() && (0.0..=MAX_PROPERTY_TAX_RATE).contains(&r)) {
+                    return Err(format!(
+                        "재산세율은 0 이상 {MAX_PROPERTY_TAX_RATE} 이하여야 함 ({r})"
+                    ));
+                }
+                (0, 0.0)
+            }
+            _ => return Err("미리 보기를 지원하지 않는 명령".into()),
+        };
+        let mut econ = self.economy.clone();
+        if let Command::SetTaxRate { property_tax_rate } = command {
+            econ.property_tax_rate = *property_tax_rate;
+        }
+        let before = economy::season_budget(&self.world, &self.economy, 0.0, 0.0).property_tax;
+        let after = economy::season_budget(&w, &econ, 0.0, 0.0).property_tax;
+        Ok(PolicyPreview {
+            cells,
+            cost,
+            property_tax_change: after - before,
+        })
     }
 
     fn policy_applied(&mut self, cells: u32, cost: f64) -> CommandResult {
@@ -295,6 +368,24 @@ impl Simulation {
             }
         }
         report
+    }
+
+    /// 계절 대표일·사건일의 하루 수요: 칠한 구역의 출퇴근 + (`building_demand`가 켜져 있으면)
+    /// 건물 기반 출퇴근·방문 통행. 예약한 통행 수.
+    pub fn add_day_demand_at(
+        &mut self,
+        params: &DemandParams,
+        seed: u64,
+        day_start_ms: u64,
+    ) -> u32 {
+        let mut trips = self.add_commute_at(params, seed, day_start_ms).trips;
+        if self.building_demand {
+            let lp = dongne_world::land_use::LandUseParams::default();
+            trips += self
+                .add_building_demand_at(&lp, params, seed, day_start_ms)
+                .trips;
+        }
+        trips
     }
 
     /// 가장 큰 강연결 요소 안에서 무작위 출발·도착 노드로 차량 `n`대를 예약한다.

@@ -196,3 +196,36 @@ fn land_values_match_brute_force_on_pyeongtaek() {
         }
     }
 }
+
+/// 3단계 #78: 도로를 놓으면 건설비만큼 잔액이 바로 줄고, 계절이 지나면 수지가 잔액에 더해진다.
+#[test]
+fn cash_drops_with_new_road_and_follows_season_balance() {
+    let mut s = Simulation::new(world(5.0));
+    let start = s.cash();
+    assert_eq!(start, EconomyParams::default().starting_cash);
+    s.submit(Command::AddRoad {
+        from: RoadEnd::Point(Point {
+            x: -300.0,
+            y: -240.0,
+        }),
+        to: RoadEnd::Point(Point {
+            x: 300.0,
+            y: -240.0,
+        }),
+        highway: "residential".into(),
+        lanes: Some(2),
+        oneway: false,
+    });
+    s.step(0);
+    // 600 m × 2차선 = 1.2 차선 km
+    let cost = 1.2 * EconomyParams::default().road_build_cost_per_lane_km;
+    assert!(
+        (start - s.cash() - cost).abs() < 1.0,
+        "잔액 {} → {}",
+        start,
+        s.cash()
+    );
+    let r = s.run_season(&dongne_sim_core::demand::DemandParams::default(), 1);
+    assert!((r.budget.policy_cost - cost).abs() < 1.0);
+    assert!((s.cash() - (start + r.budget.balance)).abs() < 1.0);
+}

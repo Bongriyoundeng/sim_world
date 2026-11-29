@@ -40,7 +40,10 @@ impl DongneWorld {
         let dir = std::path::PathBuf::from(path.to_string());
         match dongne_world::load_map(&dir) {
             Ok(world) => {
-                self.sim = Some(Simulation::new(world));
+                let mut sim = Simulation::new(world);
+                // 시 전체처럼 큰 맵은 차량 한 대가 여러 사람을 대신하는 표본으로 돌린다 (ADR 0009)
+                sim.auto_demand_sample(&dongne_world::land_use::LandUseParams::default());
+                self.sim = Some(sim);
                 self.error.clear();
                 true
             }
@@ -50,6 +53,12 @@ impl DongneWorld {
                 false
             }
         }
+    }
+
+    /// 표본 비율 (1 = 차량 한 대가 한 사람, 0.01 = 100명). ADR 0009
+    #[func]
+    fn demand_sample(&self) -> f64 {
+        self.sim().map_or(1.0, |s| s.traffic.sample())
     }
 
     #[func]
@@ -258,6 +267,34 @@ impl DongneWorld {
         }
     }
 
+    /// 정책 명령(JSON)을 적용하지 않고 미리 본다 (3단계 #82).
+    /// {"ok": true, "cells", "cost", "property_tax_change"} 또는 {"ok": false, "reason"}.
+    #[func]
+    fn preview(&self, command_json: GString) -> GString {
+        let Some(s) = self.sim() else {
+            return GString::new();
+        };
+        let j = match serde_json::from_str::<Command>(&command_json.to_string())
+            .map_err(|e| format!("명령 형식 오류: {e}"))
+            .and_then(|c| s.preview(&c))
+        {
+            Ok(p) => serde_json::json!({
+                "ok": true, "cells": p.cells, "cost": p.cost,
+                "property_tax_change": p.property_tax_change,
+            }),
+            Err(reason) => serde_json::json!({"ok": false, "reason": reason}),
+        };
+        GString::from(j.to_string().as_str())
+    }
+
+    /// 지금 재산세율 (연, 실효).
+    #[func]
+    fn tax_rate(&self) -> f64 {
+        self.sim()
+            .map(|s| s.economy.property_tax_rate)
+            .unwrap_or(0.0)
+    }
+
     /// 지금까지 처리한 명령 결과 (JSON 배열).
     #[func]
     fn outcomes_json(&self) -> GString {
@@ -341,6 +378,40 @@ impl DongneWorld {
                 r#"{{"commuters":{},"trips":{},"same_node":{},"unroutable":{}}}"#,
                 r.demand.commuters, r.trips, r.same_node, r.unroutable
             )
+            .as_str(),
+        )
+    }
+
+    /// 계절 진행·사건일 수요에 건물 기반 통행(#36)을 더할지 (3단계 #77, 게임은 켠다).
+    #[func]
+    fn set_building_demand(&mut self, on: bool) {
+        if let Some(s) = self.sim.as_mut() {
+            s.building_demand = on;
+        }
+    }
+
+    /// 건물 용도·연면적으로 오늘(지금 날짜 자정 기준) 하루의 출퇴근·방문 차량 통행을 만든다 (#36).
+    /// 자정에 부르는 것을 전제로 한다 (그보다 늦으면 지난 출발 통행은 지금 바로 출발한다).
+    /// 요약 JSON: 거주자·종사자·통행 수.
+    #[func]
+    fn add_building_demand(&mut self, seed: i64) -> GString {
+        let Some(s) = self.sim.as_mut() else {
+            return GString::new();
+        };
+        let day_start = s.day() as u64 * dongne_sim_core::demand::DAY_MS;
+        let r = s.add_building_demand_at(
+            &dongne_world::land_use::LandUseParams::default(),
+            &DemandParams::default(),
+            seed as u64,
+            day_start,
+        );
+        GString::from(
+            serde_json::json!({
+                "residents": r.residents, "workers": r.workers,
+                "car_commuters": r.car_commuters, "visit_trips": r.visit_trips,
+                "trips": r.trips, "buildings_used": r.buildings_used,
+            })
+            .to_string()
             .as_str(),
         )
     }
@@ -440,6 +511,57 @@ impl DongneWorld {
         self.sim()
             .map(|s| GString::from(s.state_hash_hex().as_str()))
             .unwrap_or_default()
+    }
+
+    /// 시민 만족도 (3단계 #79). `day`에 출발한 통행으로 통근 점수를, 시간별 강수량 24개
+    /// `rain_mm_per_h`(비어 있거나 모두 0이면 침수 없음)로 침수 점수를 매긴다.
+    /// JSON: mean·factors·trips_used·residents, cells(셀 만족도, 행 우선, 주민 없으면 -1).
+    #[func]
+    fn satisfaction(&self, day: i64, rain_mm_per_h: PackedFloat32Array) -> GString {
+        let Some(s) = self.sim() else {
+            return GString::new();
+        };
+        let rain: Vec<f64> = rain_mm_per_h.as_slice().iter().map(|&v| v as f64).collect();
+        let depths = rain.iter().any(|&r| r > 0.0).then(|| {
+            dongne_sim_core::flood::flood(
+                &s.world,
+                &rain,
+                &dongne_sim_core::flood::FloodParams::default(),
+            )
+            .max_depth_m
+        });
+        let r = s.satisfaction(
+            day.max(0) as u32,
+            depths.as_deref(),
+            &dongne_sim_core::satisfaction::SatisfactionParams::default(),
+        );
+        let mut j = r.summary_json();
+        j["cells"] = serde_json::json!(r
+            .cell_score
+            .iter()
+            .map(|&v| (v * 10.0).round() / 10.0)
+            .collect::<Vec<_>>());
+        GString::from(j.to_string().as_str())
+    }
+
+    /// `day`(0부터) 하루의 탄소 배출 추정 JSON: vehicle_km·traffic_t·building_t·total_t (3단계 #80).
+    #[func]
+    fn carbon_json(&self, day: i64) -> GString {
+        self.sim()
+            .map(|s| {
+                let r = s.carbon(
+                    day.max(0) as u32,
+                    &dongne_sim_core::carbon::CarbonParams::default(),
+                );
+                GString::from(r.to_json().to_string().as_str())
+            })
+            .unwrap_or_default()
+    }
+
+    /// 예산 잔액 (원). 시작 자금 + 계절 수지 합 − 아직 반영 안 한 공사·정책 비용 (3단계 #78).
+    #[func]
+    fn cash(&self) -> f64 {
+        self.sim().map(|s| s.cash()).unwrap_or(0.0)
     }
 
     /// 지금 날짜 (0부터).

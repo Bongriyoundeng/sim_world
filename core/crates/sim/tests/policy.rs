@@ -189,3 +189,34 @@ fn invalid_targets_are_rejected_without_change() {
     assert_eq!(s.world.landcover, before);
     assert_eq!(s.policy_cost_pending, 0.0);
 }
+
+/// 3단계 #82: 미리 보기는 세계를 바꾸지 않고, 실제 적용과 셀 수·비용이 같다.
+#[test]
+fn preview_matches_apply_without_changing_world() {
+    let mut s = sim();
+    let cmd = Command::PlantTrees {
+        area: centre(),
+        canopy: None,
+    };
+    let before = s.world.landcover.clone();
+    let p = s.preview(&cmd).unwrap();
+    assert_eq!(s.world.landcover, before, "미리 보기는 세계를 바꾸지 않음");
+    s.submit(cmd);
+    s.step(0);
+    let CommandResult::Applied { cells, cost, .. } = s.outcomes[0].result else {
+        panic!("{:?}", s.outcomes[0]);
+    };
+    assert_eq!((p.cells, p.cost), (cells, cost));
+
+    let up = s
+        .preview(&Command::SetTaxRate {
+            property_tax_rate: 0.004,
+        })
+        .unwrap();
+    assert!(up.property_tax_change > 0.0 && up.cost == 0.0);
+    assert!(s
+        .preview(&Command::SetTaxRate {
+            property_tax_rate: 1.0
+        })
+        .is_err());
+}

@@ -1,4 +1,4 @@
-﻿//! 맵 패키지 규모별 코어 성능 측정 (ADR 0009 근거).
+//! 맵 패키지 규모별 코어 성능 측정 (ADR 0009 근거).
 //!
 //!     cargo run --release -p dongne-sim-core --example bench_map -- ../maps/pyeongtaek-city [차량 수] [no-building-demand]
 //!
@@ -60,6 +60,10 @@ fn main() {
     if args.next().as_deref() != Some("no-building-demand") {
         let t = Instant::now();
         let mut sim2 = Simulation::new(sim.world.clone());
+        // BENCH_SAMPLE=0.05: 표본 비율 (차량 한 대 = 1/비율 명)
+        if let Ok(v) = std::env::var("BENCH_SAMPLE") {
+            sim2.traffic.set_sample(v.parse().expect("BENCH_SAMPLE"));
+        }
         let r: BuildingDemandReport = sim2.add_building_demand_at(
             &LandUseParams::default(),
             &DemandParams::default(),

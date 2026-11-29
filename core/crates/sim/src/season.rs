@@ -61,6 +61,10 @@ pub struct SeasonReport {
     pub budget: crate::economy::SeasonBudget,
     /// 기후 지표 (시나리오가 있을 때, #39·#40)
     pub climate: Option<crate::climate::SeasonClimate>,
+    /// 시민 만족도 (대표일 통근 + 계절 첫 강우 사건 수심, 3단계 #79)
+    pub satisfaction: crate::satisfaction::SatisfactionReport,
+    /// 계절 탄소 배출 추정 (대표일 × 일수, 3단계 #80)
+    pub carbon: crate::carbon::CarbonReport,
 }
 
 impl DayReport {
@@ -85,6 +89,8 @@ impl SeasonReport {
                 "debt_after": self.budget.debt_after, "mean_land_value": self.budget.mean_land_value,
             },
             "climate": self.climate.as_ref().map(crate::climate::SeasonClimate::to_json),
+            "satisfaction": self.satisfaction.summary_json(),
+            "carbon": self.carbon.to_json(),
         })
     }
 }
@@ -170,7 +176,7 @@ impl Simulation {
             .log
             .push(CalendarEvent::SeasonStart { season });
 
-        self.add_commute_at(
+        self.add_day_demand_at(
             params,
             seed.wrapping_add(season as u64),
             first_day as u64 * DAY_MS,
@@ -197,7 +203,17 @@ impl Simulation {
         self.step((next - self.now_ms()) / TICK_MS);
         self.calendar.log.push(CalendarEvent::SeasonEnd { season });
 
+        let satisfaction = self.satisfaction(
+            first_day,
+            flood_events.first().map(|f| f.flood.max_depth_m.as_slice()),
+            &crate::satisfaction::SatisfactionParams::default(),
+        );
+        let carbon = self
+            .carbon(first_day, &crate::carbon::CarbonParams::default())
+            .scaled(DAYS_PER_SEASON as f64);
         let report = SeasonReport {
+            satisfaction,
+            carbon,
             season,
             first_day,
             days: DAYS_PER_SEASON,
