@@ -14,6 +14,7 @@ pub mod economy;
 pub mod flood;
 pub mod hash;
 pub mod heat;
+pub mod inspect;
 pub mod policy;
 pub mod satisfaction;
 pub mod season;

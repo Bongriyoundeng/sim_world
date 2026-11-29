@@ -535,6 +535,35 @@ impl DongneWorld {
         GString::from(j.to_string().as_str())
     }
 
+    /// 좌표의 건물 번호 (바닥 안, 없으면 `max_m` 안 가장 가까운 무게중심). 없으면 -1 (3단계 #86).
+    #[func]
+    fn building_at(&self, p: Vector2, max_m: f64) -> i64 {
+        self.sim()
+            .and_then(|s| s.building_at(p.x as f64, p.y as f64, max_m))
+            .map_or(-1, |i| i as i64)
+    }
+
+    /// 건물 정보 JSON (용도·연면적·주민·일자리·방문, 그 셀 만족도와 항목별 점수). `rain_mm_per_h`는
+    /// `satisfaction`과 같음 (3단계 #86).
+    #[func]
+    fn building_info(&self, i: i64, day: i64, rain_mm_per_h: PackedFloat32Array) -> GString {
+        let Some(s) = self.sim() else {
+            return GString::new();
+        };
+        let rain: Vec<f64> = rain_mm_per_h.as_slice().iter().map(|&v| v as f64).collect();
+        let depths = rain.iter().any(|&r| r > 0.0).then(|| {
+            dongne_sim_core::flood::flood(
+                &s.world,
+                &rain,
+                &dongne_sim_core::flood::FloodParams::default(),
+            )
+            .max_depth_m
+        });
+        s.building_info(i.max(0) as usize, day.max(0) as u32, depths.as_deref())
+            .map(|j| GString::from(j.to_string().as_str()))
+            .unwrap_or_default()
+    }
+
     /// `day`(0부터) 하루의 탄소 배출 추정 JSON: vehicle_km·traffic_t·building_t·total_t (3단계 #80).
     #[func]
     fn carbon_json(&self, day: i64) -> GString {
