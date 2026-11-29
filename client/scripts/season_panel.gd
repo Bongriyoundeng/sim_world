@@ -90,6 +90,8 @@ func run_season() -> Dictionary:
 		ctrl.message = "계절 진행 실패"
 		return {}
 	reports.append(r)
+	if ctrl.voices:
+		ctrl.voices.season(r, reports[-2] if reports.size() > 1 else null)
 	ctrl.after_jump()
 	refresh_satisfaction()
 	if layer != Layer.NONE:
