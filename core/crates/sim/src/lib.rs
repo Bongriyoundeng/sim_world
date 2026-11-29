@@ -10,6 +10,7 @@ pub mod building_demand;
 pub mod climate;
 pub mod demand;
 pub mod economy;
+pub mod flood;
 pub mod hash;
 pub mod heat;
 pub mod season;
