@@ -1,11 +1,11 @@
 """기상청 종관기상관측(ASOS) 시간 자료 → 기후 사건 시계열 (2단계 #38, ADR 0008).
 
-- 공공데이터포털 「기상청_지상(종관, ASOS) 시간자료 조회서비스」. 서비스 키는 DATA_GO_KR_KEY 환경변수에서만 읽고
+- 공공데이터포털 「기상청_지상(종관, ASOS) 시간자료 조회서비스」. 서비스 키는 KMA_ASOS_KEY(없으면 DATA_GO_KR_KEY) 환경변수에서만 읽고
   출력·저장하지 않는다. 이 API는 공공데이터포털에서 따로 활용 신청·승인이 필요하다(2026-11-28: HTTP 403).
 - 캐시(data-raw/kma/)에는 고른 필드만 저장한다.
 - 출처 표기(필수): 기상청 기상자료개방포털, 종관기상관측(ASOS) 자료
 
-    DATA_GO_KR_KEY=... uv run python -m dongne_gis asos --station 119 --date 2024-07-18
+    KMA_ASOS_KEY=... uv run python -m dongne_gis asos --station 119 --date 2024-07-18
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ def fetch_day(station: str, date: str, cache_dir: Path | None = None, refresh: b
     path = cache_dir / "kma" / f"asos_{station}_{ymd}.json"
     if path.exists() and not refresh:
         return json.loads(path.read_text(encoding="utf-8"))["items"]
-    key = os.environ.get("DATA_GO_KR_KEY", "")
+    key = os.environ.get("KMA_ASOS_KEY") or os.environ.get("DATA_GO_KR_KEY", "")
     if not key:
-        raise KmaError("환경변수 DATA_GO_KR_KEY가 없음")
+        raise KmaError("환경변수 KMA_ASOS_KEY(또는 DATA_GO_KR_KEY)가 없음")
     q = urllib.parse.urlencode({
         "pageNo": "1", "numOfRows": "24", "dataType": "JSON", "dataCd": "ASOS", "dateCd": "HR",
         "startDt": ymd, "startHh": "00", "endDt": ymd, "endHh": "23", "stnIds": station,

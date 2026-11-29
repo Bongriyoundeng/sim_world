@@ -267,6 +267,26 @@ impl Simulation {
         from_json(py, &v)
     }
 
+    /// 시간별 강수량 24개(mm/h, 0~23시)의 침수 격자 dict
+    /// (요약 + `max_depth`: 셀 최대 수심 m, `closed_edges_by_hour`: 시간별 통행 불가 엣지).
+    fn flood(&self, py: Python<'_>, rain_mm_per_h: Vec<f64>) -> PyResult<Py<PyAny>> {
+        if rain_mm_per_h.len() != 24 {
+            return Err(PyValueError::new_err("시간별 강수량은 24개여야 함"));
+        }
+        let f = dongne_sim_core::flood::flood(
+            &self.inner.world,
+            &rain_mm_per_h,
+            &dongne_sim_core::flood::FloodParams::default(),
+        );
+        let mut v = f.summary_json();
+        v["rows"] = f.rows.into();
+        v["cols"] = f.cols.into();
+        v["max_depth"] = f.max_depth_m.clone().into();
+        v["closed_edges_by_hour"] =
+            serde_json::to_value(&f.closed_edges_by_hour).unwrap_or_default();
+        from_json(py, &v)
+    }
+
     /// 지금 상태를 dict로 (schema/snapshots 형식). vehicles=False면 차량 목록을 뺀다.
     #[pyo3(signature = (vehicles = true))]
     fn snapshot(&self, py: Python<'_>, vehicles: bool) -> PyResult<Py<PyAny>> {

@@ -176,6 +176,21 @@ impl Simulation {
             first_day as u64 * DAY_MS,
         );
         let rep = self.run_day();
+        let (year, season_of_year) = (
+            self.start_year + season / SEASONS_PER_YEAR,
+            season % SEASONS_PER_YEAR,
+        );
+        // 강우 사건일 (대표일과 같은 통근 수요, 침수 도로 차단)
+        let flood_events = crate::climate::run_flood_events(
+            self,
+            year,
+            season_of_year,
+            params,
+            seed.wrapping_add(season as u64),
+            &crate::flood::FloodParams::default(),
+        );
+        let event_trips: u64 = flood_events.iter().map(|f| f.day.trips as u64).sum();
+        let event_days = flood_events.len() as u64;
 
         // 남은 89일은 차량 단위로 돌리지 않고 건너뛴다
         let next = (first_day + DAYS_PER_SEASON) as u64 * DAY_MS;
@@ -186,7 +201,7 @@ impl Simulation {
             season,
             first_day,
             days: DAYS_PER_SEASON,
-            total_trips: rep.trips as u64 * DAYS_PER_SEASON as u64,
+            total_trips: rep.trips as u64 * (DAYS_PER_SEASON as u64 - event_days) + event_trips,
             mean_commute_s: rep.mean_travel_s,
             budget: {
                 let b = crate::economy::season_budget(
@@ -199,13 +214,15 @@ impl Simulation {
                 b
             },
             climate: self.climate.as_ref().map(|sc| {
-                crate::climate::season_climate(
+                let mut c = crate::climate::season_climate(
                     &self.world,
                     sc,
-                    self.start_year + season / SEASONS_PER_YEAR,
-                    season % SEASONS_PER_YEAR,
+                    year,
+                    season_of_year,
                     &crate::heat::HeatParams::default(),
-                )
+                );
+                c.flood_events = flood_events;
+                c
             }),
             representative: rep,
         };

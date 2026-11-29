@@ -124,3 +124,14 @@ def test_climate_and_heat_from_python():
     assert spring["climate"]["heat_typical"] is None
     assert summer["climate"]["heat_typical"]["tmax_c"] == 31.0
     assert summer["climate"]["heat_events"][0]["heat"]["heat_burden"] > 0
+
+
+def test_flood_from_python():
+    sim = dongne_core.Simulation.load(str(MAP))
+    rain = [0.0] * 24
+    rain[9], rain[10] = 60.0, 80.0
+    f = sim.flood(rain)
+    assert len(f["max_depth"]) == 2500 and len(f["closed_edges_by_hour"]) == 24
+    assert f["max_depth_m"] > 0.1 and f["rain_total_mm"] == 140.0
+    with pytest.raises(ValueError):
+        sim.flood([1.0] * 3)

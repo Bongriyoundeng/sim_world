@@ -21,6 +21,7 @@ def test_to_event_fills_24_hours():
 
 def test_missing_key_and_cache(tmp_path, monkeypatch):
     monkeypatch.delenv("DATA_GO_KR_KEY", raising=False)
+    monkeypatch.delenv("KMA_ASOS_KEY", raising=False)
     with pytest.raises(kma.KmaError):
         kma.fetch_day("119", "2024-07-18", cache_dir=tmp_path)
     d = tmp_path / "kma"
