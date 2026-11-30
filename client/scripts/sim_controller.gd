@@ -62,7 +62,7 @@ var policy_panel: CanvasLayer
 var save_menu: CanvasLayer
 var voices: CanvasLayer
 var policy_start = null   # 정책 영역 끌기 시작점 (Vector2 또는 null)
-var dragging_pan := false
+var camera_drag_button: MouseButton = MOUSE_BUTTON_NONE
 
 var cam_target := Vector3(0, 0, -60)
 var cam_dist := 1610.0
@@ -285,6 +285,30 @@ func _check_outcomes() -> void:
 
 # ── 입력 ──────────────────────────────────────────────
 
+## 지도에서 시작한 카메라 끌기는 커서가 UI 위를 지나도 이어진다.
+func _input(event: InputEvent) -> void:
+	if camera_drag_button == MOUSE_BUTTON_NONE:
+		return
+	if save_menu and save_menu.is_open():
+		camera_drag_button = MOUSE_BUTTON_NONE
+		return
+	if event is InputEventMouseButton and event.button_index == camera_drag_button:
+		camera_drag_button = MOUSE_BUTTON_NONE
+		if not event.pressed:
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion:
+		if not (event.button_mask & (1 << (camera_drag_button - 1))):
+			camera_drag_button = MOUSE_BUTTON_NONE
+			return
+		if camera_drag_button == MOUSE_BUTTON_RIGHT:
+			cam_yaw -= event.relative.x * 0.3
+			cam_pitch = clampf(cam_pitch + event.relative.y * 0.3, 10, 89)
+			_apply_camera()
+		else:
+			_pan_by_drag(event.position, event.relative)
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		# 물리 키 위치로 읽는다: 한글 입력 상태에서는 keycode가 비어 W·C·N 같은 글자 키가 안 먹는다
@@ -293,13 +317,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		_mouse_button(event)
 	elif event is InputEventMouseMotion:
-		if event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
-			cam_yaw -= event.relative.x * 0.3
-			cam_pitch = clampf(cam_pitch + event.relative.y * 0.3, 10, 89)
-			_apply_camera()
-		elif event.button_mask & MOUSE_BUTTON_MASK_MIDDLE or dragging_pan:
-			_pan_by_drag(event.position, event.relative)
-		elif painting:
+		if painting:
 			_paint(event.position)
 		elif policy_start != null:
 			var p = pick(event.position)
@@ -386,15 +404,17 @@ func make_commute() -> void:
 	message = "출퇴근 통행: " + world.add_commute(2026)
 
 func _mouse_button(e: InputEventMouseButton) -> void:
+	if save_menu and save_menu.is_open():
+		return
 	if e.button_index == MOUSE_BUTTON_WHEEL_UP and e.pressed:
 		zoom_at(e.position, 0.85)
 	elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN and e.pressed:
 		zoom_at(e.position, 1 / 0.85)
-	elif e.button_index == MOUSE_BUTTON_MIDDLE:
-		dragging_pan = false
+	elif e.pressed and e.button_index in [MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT]:
+		if camera_drag_button == MOUSE_BUTTON_NONE and not painting and policy_start == null:
+			camera_drag_button = e.button_index
 	elif e.button_index == MOUSE_BUTTON_LEFT:
 		if not e.pressed:
-			dragging_pan = false
 			if painting:
 				_finish_paint()
 			if policy_start != null:
@@ -403,8 +423,10 @@ func _mouse_button(e: InputEventMouseButton) -> void:
 					policy_panel.on_rect(policy_start, end)
 				policy_start = null
 			return
+		if camera_drag_button != MOUSE_BUTTON_NONE:
+			return
 		if tool == Tool.VIEW:
-			dragging_pan = true      # 보기 도구에서는 왼쪽 끌기로 지도를 옮긴다
+			camera_drag_button = MOUSE_BUTTON_LEFT
 			return
 		var p = pick(e.position)
 		if p == null:
@@ -493,6 +515,7 @@ func _camera_keys(delta: float) -> void:
 		_apply_camera()
 	if move == Vector2.ZERO:
 		return
+	move = move.normalized()
 	var yaw := deg_to_rad(cam_yaw)
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
@@ -500,32 +523,33 @@ func _camera_keys(delta: float) -> void:
 	_apply_camera()
 
 
-## 마우스가 가리키는 땅 지점을 고정한 채 확대·축소한다 (factor < 1 이면 확대).
+## 카메라 이동은 지도 경계 밖에서도 같은 수평면을 쓰고, 얕은 광선의 이동 폭을 제한한다.
+func _camera_anchor(screen: Vector2) -> Vector2:
+	var cam: Camera3D = view.cam
+	var origin := cam.project_ray_origin(screen)
+	var ray := cam.project_ray_normal(screen)
+	var hit := origin + ray * ((cam_target.y - origin.y) / minf(ray.y, -0.12))
+	return Vector2(hit.x, -hit.z)
+
+
+## 커서가 가리키는 수평면 위치를 중심으로 확대·축소한다 (factor < 1 이면 확대).
 func zoom_at(screen: Vector2, factor: float) -> void:
-	var before = pick(screen)
+	var before := cam_dist
 	# 가장 멀리는 맵 전체가 보이는 거리까지 (1.5 km 맵은 예전처럼 4 km)
-	cam_dist = clampf(cam_dist * factor, 40.0, maxf(4000.0, maxf(view.extent.x, view.extent.y) * 1.1))
+	var after := clampf(before * factor, 40.0, maxf(4000.0, maxf(view.extent.x, view.extent.y) * 1.1))
+	if before == after:
+		return
+	var anchor := _camera_anchor(screen)
+	var d := (anchor - Vector2(cam_target.x, -cam_target.z)) * (1.0 - after / before)
+	cam_dist = after
+	cam_target += Vector3(d.x, 0, -d.y)
 	_apply_camera()
-	var after = pick(screen)
-	if before != null and after != null:
-		var d: Vector2 = before - after
-		cam_target += Vector3(d.x, 0, -d.y)
-		_apply_camera()
 
 
 ## 끌기로 지도 옮기기: 커서 아래 땅 지점이 커서를 따라가게 한다.
 func _pan_by_drag(pos: Vector2, rel: Vector2) -> void:
-	var a = pick(pos - rel)
-	var b = pick(pos)
-	if a == null or b == null:
-		# 지평선 쪽이라 땅을 못 찾으면 화면 비율로 옮긴다
-		var yaw := deg_to_rad(cam_yaw)
-		var right := Vector3(cos(yaw), 0, -sin(yaw))
-		var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
-		cam_target += (-right * rel.x + fwd * rel.y) * cam_dist * 0.002
-	else:
-		var d: Vector2 = a - b
-		cam_target += Vector3(d.x, 0, -d.y)
+	var d := _camera_anchor(pos - rel) - _camera_anchor(pos)
+	cam_target += Vector3(d.x, 0, -d.y)
 	_apply_camera()
 
 
@@ -534,10 +558,14 @@ func _apply_camera() -> void:
 	var half: Vector2 = view.extent / 2
 	cam_target.x = clampf(cam_target.x, -half.x, half.x)
 	cam_target.z = clampf(cam_target.z, -half.y, half.y)
+	cam_target.y = view.height_at(Vector2(cam_target.x, -cam_target.z))
 	var yaw := deg_to_rad(cam_yaw)
 	var pitch := deg_to_rad(cam_pitch)
 	var offset := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * cam_dist
-	view.cam.look_at_from_position(cam_target + offset, cam_target, Vector3.UP)
+	var eye := cam_target + offset
+	eye.y = maxf(eye.y, view.height_at(Vector2(eye.x, -eye.z)) + 4.0)
+	view.cam.far = maxf(6000.0, cam_dist + view.extent.length() * 1.2)
+	view.cam.look_at_from_position(eye, cam_target, Vector3.UP)
 
 
 # ── 표시 레이어 ────────────────────────────────────────
