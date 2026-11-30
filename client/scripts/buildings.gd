@@ -285,30 +285,30 @@ func _roof_face(pts: Array, color: Color, uv2: Vector2) -> void:
 
 
 func _quad(q: Array, uv: Array, uv2: Vector2, n: Vector3, color: Color) -> void:
-	for k in [[0, 1, 2], [0, 2, 3]]:
-		_tri(q[k[0]], q[k[1]], q[k[2]], n, color, uv2, [uv[k[0]], uv[k[1]], uv[k[2]]])
+	_tri(q[0], q[1], q[2], n, color, uv2, uv[0], uv[1], uv[2])
+	_tri(q[0], q[2], q[3], n, color, uv2, uv[0], uv[2], uv[3])
 
 
 ## 삼각형 하나. 법선 n 쪽에서 앞면으로 보이게 감는 방향을 맞춘다 (Godot는 시계 방향이 앞면).
-func _tri(a: Vector3, b: Vector3, c: Vector3, n: Vector3, color: Color, uv2: Vector2, uvs: Array = []) -> void:
-	var ub = uvs[1] if uvs.size() == 3 else null
-	var uc = uvs[2] if uvs.size() == 3 else null
+func _tri(a: Vector3, b: Vector3, c: Vector3, n: Vector3, color: Color, uv2: Vector2,
+		ua: Vector2 = Vector2.ZERO, ub: Vector2 = Vector2.ZERO, uc: Vector2 = Vector2.ZERO) -> void:
 	if (c - a).cross(b - a).dot(n) < 0:
 		var t := b
 		b = c
 		c = t
-		var tu = ub
+		var tu := ub
 		ub = uc
 		uc = tu
-	var pts := [a, b, c]
-	var us := [uvs[0] if uvs.size() == 3 else null, ub, uc]
-	for k in 3:
-		st.set_normal(n)
-		st.set_color(color)
-		st.set_uv(us[k] if us[k] != null else Vector2(0, 0))
-		st.set_uv2(uv2)
-		st.set_custom(0, custom)
-		st.add_vertex(pts[k])
+	st.set_normal(n)
+	st.set_color(color)
+	st.set_uv2(uv2)
+	st.set_custom(0, custom)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_uv(ub)
+	st.add_vertex(b)
+	st.set_uv(uc)
+	st.add_vertex(c)
 
 
 # ── 도로에 면한 벽 ──────────────────────────────────────
@@ -380,6 +380,8 @@ func _storefront(a: Vector2, b: Vector2, n2: Vector2, base: float, bays: float, 
 func _apartment_numbers(world: RefCounted) -> Dictionary:
 	var ids: Array = []
 	var cen: Array = []
+	var buckets := {}
+	var cells: Array[Vector2i] = []
 	for i in world.building_count():
 		if world.building_kind(i) != "apartments":
 			continue
@@ -387,11 +389,25 @@ func _apartment_numbers(world: RefCounted) -> Dictionary:
 		var c := Vector2.ZERO
 		for p in fp:
 			c += p
+		c /= maxf(fp.size(), 1)
+		var cell := Vector2i(floori(c.x / COMPLEX_M), floori(c.y / COMPLEX_M))
+		if not buckets.has(cell):
+			buckets[cell] = []
+		buckets[cell].append(ids.size())
 		ids.append(i)
-		cen.append(c / maxf(fp.size(), 1))
+		cen.append(c)
+		cells.append(cell)
 	var parent: Array = range(ids.size())
 	for x in ids.size():
-		for y in range(x + 1, ids.size()):
+		var candidates: Array[int] = []
+		for row in range(-1, 2):
+			for col in range(-1, 2):
+				for y in buckets.get(cells[x] + Vector2i(col, row), []):
+					if y > x:
+						candidates.append(y)
+		# 기존과 같은 순서로 거리 검사와 단지 병합을 한다.
+		candidates.sort()
+		for y in candidates:
 			if (cen[x] as Vector2).distance_to(cen[y]) < COMPLEX_M:
 				parent[_find(parent, x)] = _find(parent, y)
 	var groups := {}
