@@ -240,7 +240,7 @@ func _draw_vehicles(alpha: float) -> void:
 		var p: Vector3 = prev.get(id, c)
 		var xy := Vector2(lerpf(p.x, c.x, alpha), lerpf(p.y, c.y, alpha))
 		var heading := lerp_angle(p.z, c.z, alpha)
-		var pos := Vector3(xy.x, view.height_at(xy) + 0.6 + VEHICLE_SIZE.y / 2, -xy.y)
+		var pos := Vector3(xy.x, view.rendered_height_at(xy) + view.ROAD_LIFT_M + VEHICLE_SIZE.y / 2, -xy.y)
 		mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, heading), pos))
 		i += 1
 

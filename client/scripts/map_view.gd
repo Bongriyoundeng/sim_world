@@ -42,6 +42,7 @@ var cols := 0
 var res_m := 30.0
 var extent := Vector2.ZERO
 var heights := PackedFloat32Array()
+var terrain_step := 1
 var cam: Camera3D
 var sky: Node3D             # scripts/sky_light.gd
 var buildings_node: MeshInstance3D
@@ -237,6 +238,27 @@ func height_at(p: Vector2) -> float:
 	return lerpf(top, bottom, ty)
 
 
+## 실제 표시 지형의 삼각형에서 높이를 읽는다 (큰 맵은 성긴 격자 사용).
+func rendered_height_at(p: Vector2) -> float:
+	if rows < 2 or cols < 2:
+		return height_at(p)
+	var fc := clampf((p.x + extent.x / 2) / res_m - 0.5, 0, cols - 1)
+	var fr := clampf((extent.y / 2 - p.y) / res_m - 0.5, 0, rows - 1)
+	var col := floori(minf(fc, cols - 2) / terrain_step) * terrain_step
+	var row := floori(minf(fr, rows - 2) / terrain_step) * terrain_step
+	var c1 := mini(col + terrain_step, cols - 1)
+	var r1 := mini(row + terrain_step, rows - 1)
+	var tx := (fc - col) / (c1 - col)
+	var ty := (fr - row) / (r1 - row)
+	var a := heights[row * cols + col]
+	var c := heights[r1 * cols + c1]
+	if tx >= ty:
+		var b := heights[row * cols + c1]
+		return a * (1.0 - tx) + b * (tx - ty) + c * ty
+	var d := heights[r1 * cols + col]
+	return a * (1.0 - ty) + c * tx + d * (ty - tx)
+
+
 func _to3(p: Vector2, h: float) -> Vector3:
 	return Vector3(p.x, h, -p.y)
 
@@ -258,12 +280,17 @@ func _load_water(map_dir: String) -> PackedByteArray:
 	return out
 
 
+func _terrain_step() -> int:
+	return maxi(1, ceili(sqrt(float((rows - 1) * (cols - 1)) / TERRAIN_MAX_QUADS)))
+
+
 func _terrain_mesh() -> MeshInstance3D:
 	var r: Vector2 = world.terrain_range()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# 큰 맵은 step 셀마다 한 점만 써서 그린다 (표시용. 시뮬레이션은 원래 격자를 그대로 씀)
-	var step := maxi(1, ceili(sqrt(float((rows - 1) * (cols - 1)) / TERRAIN_MAX_QUADS)))
+	terrain_step = _terrain_step()
+	var step := terrain_step
 	var rs := range(0, rows - 1, step)
 	var cs := range(0, cols - 1, step)
 	for row in rs:
@@ -292,9 +319,17 @@ func _terrain_mesh() -> MeshInstance3D:
 
 # ── 도로 ──────────────────────────────────────────────
 
+func _road_vertex(p: Vector2) -> Vector3:
+	return _to3(p, rendered_height_at(p) + ROAD_LIFT_M)
+
+
 func _road_mesh() -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	# 30 m 원본 격자에서는 20 m마다 도로 양쪽 높이를 맞춘다.
+	var segment_m := res_m * 2.0 / 3.0
+	var vertex_count := 0
 	for e in world.road_count():
 		if world.road_removed(e):
 			continue
@@ -302,19 +337,47 @@ func _road_mesh() -> MeshInstance3D:
 		var half := maxf(world.road_lanes(e), 1) * LANE_WIDTH_M / 2
 		var hw: String = world.road_highway(e).trim_suffix("_link")
 		st.set_color(ROAD_COLORS.get(hw, Color(0.8, 0.8, 0.8)))
+		var prev_dir := Vector2.ZERO
+		var prev_left := -1
 		for i in pts.size() - 1:
 			var a := pts[i]
 			var b := pts[i + 1]
-			var d := (b - a).normalized()
-			if d == Vector2.ZERO:
+			var length := a.distance_to(b)
+			if length == 0.0:
 				continue
-			var n := Vector2(-d.y, d.x) * half
-			var ha := height_at(a) + ROAD_LIFT_M
-			var hb := height_at(b) + ROAD_LIFT_M
-			var q := [_to3(a + n, ha), _to3(b + n, hb), _to3(b - n, hb), _to3(a - n, ha)]
-			for k in [0, 1, 2, 0, 2, 3]:
-				st.set_normal(Vector3.UP)
-				st.add_vertex(q[k])
+			var dir := (b - a) / length
+			var n := Vector2(-dir.y, dir.x) * half
+			# 각 단면은 왼쪽, 오른쪽 순서로 정점을 올려 앞뒤 삼각형에서 재사용한다.
+			var left := prev_left
+			if dir != prev_dir:
+				left = vertex_count
+				st.add_vertex(_road_vertex(a + n))
+				st.add_vertex(_road_vertex(a - n))
+				vertex_count += 2
+			var turn := prev_dir.cross(dir)
+			if not is_zero_approx(turn):
+				# 바깥쪽 도로 띠 사이에 생기는 틈만 삼각형으로 잇는다.
+				st.add_vertex(_road_vertex(a))
+				st.add_index(vertex_count)
+				st.add_index(left + 1 if turn > 0.0 else prev_left)
+				st.add_index(prev_left + 1 if turn > 0.0 else left)
+				vertex_count += 1
+			var steps := ceili(length / segment_m)
+			for j in range(1, steps + 1):
+				var p := b if j == steps else a.lerp(b, float(j) / steps)
+				var next_left := vertex_count
+				st.add_vertex(_road_vertex(p + n))
+				st.add_vertex(_road_vertex(p - n))
+				vertex_count += 2
+				st.add_index(left)
+				st.add_index(next_left)
+				st.add_index(next_left + 1)
+				st.add_index(left)
+				st.add_index(next_left + 1)
+				st.add_index(left + 1)
+				left = next_left
+			prev_dir = dir
+			prev_left = left
 	var mi := MeshInstance3D.new()
 	mi.name = "Roads"
 	mi.mesh = st.commit()
