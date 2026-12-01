@@ -3,7 +3,7 @@
 채널 (0~255 = 셀 면적 대비 비율 0~1):
 - R impervious: 건물 지붕 + 도로(선을 유형별 폭으로 버퍼) + 포장 면적(주차장 등)
 - G canopy: 나무·숲·잔디·공원 등 녹지와 나무 수관
-- B water: 수면(natural=water 등)과 하천 선 버퍼
+- B water: 수면(natural=water 등), 하천 선 버퍼, 바다(natural=coastline 선의 오른쪽 — OSM 규칙)
 
 격자는 terrain.png와 같습니다 (행 0 = 북쪽, 열 0 = 서쪽). 폭·반경 기본값의 근거는
 docs/design/research-log.md#road-width 를 보세요. "가정"이라고 적힌 값은 근거 없이 정한 값입니다.
@@ -11,7 +11,7 @@ docs/design/research-log.md#road-width 를 보세요. "가정"이라고 적힌 �
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -19,7 +19,7 @@ import shapely
 from shapely import STRtree
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import unary_union
+from shapely.ops import polygonize, unary_union
 
 from .buildings import _relation_polygons
 from .osm import OsmData, parse_number
@@ -100,10 +100,52 @@ class Layers:
     impervious: list[BaseGeometry]
     canopy: list[BaseGeometry]
     water: list[BaseGeometry]
+    # natural=coastline 선 (방향 유지: 왼쪽 땅, 오른쪽 바다)
+    coast: list[LineString] = field(default_factory=list)
+
+
+def sea_polygons(coast: list[LineString], width_m: float, height_m: float) -> list[BaseGeometry]:
+    """해안선으로 맵 사각형을 나눈 조각 중 바다 쪽 조각.
+
+    OSM 해안선은 땅을 왼쪽, 바다를 오른쪽에 두고 그린다(https://wiki.openstreetmap.org/wiki/Tag:natural=coastline).
+    해안선 선분마다 가운데에서 오른쪽(바다)·왼쪽(땅)으로 조금 떨어진 점이 어느 조각에 드는지 세어
+    바다 표가 많은 조각을 바다로 본다. 해안선이 맵 안에서 끊겨 있으면 그 부근은 틀릴 수 있다.
+    """
+    area = box(-width_m / 2, -height_m / 2, width_m / 2, height_m / 2)
+    clipped = []
+    for line in coast:
+        c = line.intersection(area)
+        clipped += [g for g in getattr(c, "geoms", [c]) if isinstance(g, LineString) and not g.is_empty]
+    if not clipped:
+        return []
+    faces = list(polygonize(unary_union([area.boundary, *clipped])))
+    if not faces:
+        return []
+    pts_sea, pts_land = [], []
+    for line in coast:
+        xy = np.asarray(line.coords)
+        if len(xy) < 2:
+            continue
+        a, b = xy[:-1], xy[1:]
+        d = b - a
+        n = np.hypot(d[:, 0], d[:, 1])
+        ok = n > 1e-6
+        mid = (a[ok] + b[ok]) / 2
+        right = np.stack([d[ok, 1], -d[ok, 0]], axis=1) / n[ok, None] * 2.0
+        pts_sea.append(mid + right)
+        pts_land.append(mid - right)
+    if not pts_sea:
+        return []
+    tree = STRtree(faces)
+    votes = np.zeros(len(faces))
+    for pts, sign in ((np.concatenate(pts_sea), 1.0), (np.concatenate(pts_land), -1.0)):
+        _, fi = tree.query(shapely.points(pts), predicate="within")
+        np.add.at(votes, fi, sign)
+    return [f for f, v in zip(faces, votes) if v > 0]
 
 
 def collect(osm: OsmData, proj: LocalProjection) -> Layers:
-    imp, green, water = [], [], []
+    imp, green, water, coast = [], [], [], []
 
     for way in osm.ways.values():
         tags = way.get("tags") or {}
@@ -132,6 +174,8 @@ def collect(osm: OsmData, proj: LocalProjection) -> Layers:
             water.append(poly)
         elif tags.get("waterway") in WATERWAY_WIDTH_M and tags.get("tunnel") not in ("yes", "culvert"):
             water.append(LineString(pts).buffer(WATERWAY_WIDTH_M[tags["waterway"]] / 2))
+        if tags.get("natural") == "coastline":
+            coast.append(LineString(pts))
 
     for rel in osm.relations.values():
         tags = rel.get("tags") or {}
@@ -151,7 +195,7 @@ def collect(osm: OsmData, proj: LocalProjection) -> Layers:
         if (node.get("tags") or {}).get("natural") == "tree":
             green.append(Point(proj.to_local(node["lat"], node["lon"])).buffer(TREE_RADIUS_M))
 
-    return Layers(imp, green, water)
+    return Layers(imp, green, water, coast)
 
 
 def coverage(geoms: list[BaseGeometry], width_m: float, height_m: float, resolution_m: float) -> np.ndarray:
@@ -246,7 +290,8 @@ def build_landcover(
     grids = {
         "impervious": coverage(layers.impervious, width_m, height_m, resolution_m),
         "canopy": coverage(layers.canopy, width_m, height_m, resolution_m),
-        "water": coverage(layers.water, width_m, height_m, resolution_m),
+        "water": coverage(layers.water + sea_polygons(layers.coast, width_m, height_m), width_m, height_m,
+                          resolution_m),
     }
     write_png_rgb8(Path(out) / "landcover.png", to_rgb(grids["impervious"], grids["canopy"], grids["water"]))
     return grids
