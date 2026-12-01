@@ -31,7 +31,7 @@ def map_query(bbox: BBox) -> str:
     return (
         "[out:json][timeout:180];\n("
         f'way["highway"]({b});way["building"]({b});relation["building"]({b});'
-        f'nwr["natural"~"^(wood|tree_row|tree|scrub|water)$"]({b});'
+        f'nwr["natural"~"^(wood|tree_row|tree|scrub|water|coastline)$"]({b});'
         f'nwr["landuse"~"^(forest|grass|meadow|park|village_green|recreation_ground)$"]({b});'
         f'nwr["leisure"~"^(park|garden)$"]({b});'
         f'nwr["amenity"~"^(parking|fuel|marketplace|bus_station)$"]({b});'

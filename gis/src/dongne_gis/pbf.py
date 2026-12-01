@@ -27,7 +27,7 @@ from .fetch import DEFAULT_CACHE, BBox
 
 # fetch.map_query와 같은 규칙 (키, 값 정규식 — None이면 값 상관없음)
 _RULES: list[tuple[str, re.Pattern | None]] = [
-    ("natural", re.compile(r"^(wood|tree_row|tree|scrub|water)$")),
+    ("natural", re.compile(r"^(wood|tree_row|tree|scrub|water|coastline)$")),
     ("landuse", re.compile(r"^(forest|grass|meadow|park|village_green|recreation_ground)$")),
     ("leisure", re.compile(r"^(park|garden)$")),
     ("amenity", re.compile(r"^(parking|fuel|marketplace|bus_station)$")),
@@ -136,7 +136,7 @@ def read_pbf_cached(path: Path, bbox: BBox, cache_dir: Path | None = None, refre
     path = Path(path)
     cache_dir = Path(cache_dir) if cache_dir else DEFAULT_CACHE
     key = hashlib.sha256(
-        f"{path.name}|{path.stat().st_size}|{','.join(f'{v:.6f}' for v in bbox)}".encode()
+        f"{path.name}|{path.stat().st_size}|rules-v2|{','.join(f'{v:.6f}' for v in bbox)}".encode()
     ).hexdigest()[:16]
     out = cache_dir / f"pbf-{key}.json"
     if out.exists() and not refresh:
