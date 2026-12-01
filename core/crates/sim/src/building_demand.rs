@@ -30,8 +30,8 @@ pub const VISIT_DWELL_MS: u64 = HOUR_MS;
 pub const FULL_DEMAND_MAX_TRIPS: f64 = 60_000.0;
 /// 표본을 쓸 때 하루 차량 통행 목표. 평택시 전체에서 하루 진행이 약 100 s(release)인 수준 (ADR 0009)
 pub const SAMPLED_TARGET_TRIPS: f64 = 10_000.0;
-/// 거주자 1명당 하루 차량 통행 (평택시 맵 측정: 표본 1%에서 통행 10,502 ÷ 거주자 1,369,178 × 100 ≈ 0.77)
-pub const TRIPS_PER_RESIDENT: f64 = 0.8;
+/// 거주자 1명당 하루 차량 통행 (평택시 맵 측정, 인구 보정 후: 표본 2.01%에서 통행 15,436 ÷ 거주자 621,062 ÷ 0.0201 ≈ 1.24)
+pub const TRIPS_PER_RESIDENT: f64 = 1.2;
 
 /// 용도별 합계.
 #[derive(Debug, Clone, PartialEq, Default)]

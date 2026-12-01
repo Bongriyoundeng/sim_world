@@ -41,3 +41,21 @@ fn living_demand_is_sampled_on_city_map() {
         r.trips
     );
 }
+
+/// 평택시 전체 거주자가 주민등록 인구 약 62만 근처인지 (research-log.md#population-calibration).
+#[test]
+fn city_population_matches_registration() {
+    let lp = dongne_world::land_use::LandUseParams::default();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../maps/pyeongtaek-city");
+    let w = load_map(&dir).unwrap();
+    let residents: f64 = w
+        .buildings
+        .iter()
+        .map(|b| dongne_world::land_use::activity(b, &lp).residents)
+        .sum();
+    println!("거주자 {residents:.0}");
+    assert!(
+        (580_000.0..660_000.0).contains(&residents),
+        "평택시 주민등록 약 62만 ± 6%: {residents:.0}"
+    );
+}
